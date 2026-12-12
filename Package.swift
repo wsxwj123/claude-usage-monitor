@@ -7,6 +7,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "ClaudeUsageMonitor",
+            // 0.2.8 旧文件在切换前不 import UsageCore，同名类型（Fmt、UsageStore 等）互不可见
+            dependencies: ["UsageCore"],
             path: "Sources/ClaudeUsageMonitor"
         ),
         .target(
@@ -17,6 +19,11 @@ let package = Package(
             name: "AcceptanceTests",
             dependencies: ["UsageCore"],
             path: "tests/acceptance"
+        ),
+        .testTarget(
+            name: "UnitTests",
+            dependencies: ["UsageCore"],
+            path: "tests/unit"
         )
     ]
 )
