@@ -1,29 +1,5 @@
-// 接口桩：INTERFACE 3.7–3.9。
+// 接口桩：INTERFACE 3.8–3.9。
 import Foundation
-
-public struct DeepSeekCredentials: Equatable, Sendable, CustomStringConvertible {
-    public let apiKey: String?
-    public let platformToken: String?
-    public var description: String { fatalError("未实现") }
-}
-public struct DeepSeekPlatformSummary: Equatable, Sendable {
-    public let currency: String
-    public let normalBalance: Double
-    public let bonusBalance: Double
-    public var balance: Double { fatalError("未实现") }
-    public let totalCost: Double?
-}
-public enum DeepSeekProvider {
-    public static let balanceURL = URL(string: "https://api.deepseek.com/user/balance")!
-    public static let platformOrigin = "https://platform.deepseek.com"
-    public static func parseCredentials(yaml: String) -> DeepSeekCredentials { fatalError("未实现") }
-    public static func parseBalance(_ data: Data) -> Result<AccountBalance, AgentIssue> { fatalError("未实现") }
-    public static func parsePlatformSummary(_ data: Data) -> Result<DeepSeekPlatformSummary, AgentIssue> { fatalError("未实现") }
-    public static func parsePlatformAmount(_ data: Data) -> Result<TokenUsage, AgentIssue> { fatalError("未实现") }
-    public static func usageRange(now: Date, timeZone: TimeZone) -> (start: Int, end: Int, tz: Int) { fatalError("未实现") }
-    public static func fetch(credentials: DeepSeekCredentials, transport: HTTPTransport, context: FetchContext, timeZone: TimeZone) async -> FetchOutcome { fatalError("未实现") }
-    public static func makeFetcher(_ environment: ProviderEnvironment) -> AgentFetcher { fatalError("未实现") }
-}
 
 public struct AntigravityEndpoint: Equatable, Sendable, CustomStringConvertible {
     public let pid: Int32

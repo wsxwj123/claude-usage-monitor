@@ -122,10 +122,10 @@ public enum CodexProvider {
     static func makeFetcher(homeDirectory: URL, transport: @escaping HTTPTransport) -> AgentFetcher {
         let authURL = homeDirectory.appendingPathComponent(".codex/auth.json")
         return { context in
-            await fetchWithCredentialRetry(
+            await Providers.fetchWithCredentialRetry(
                 context: context,
                 loadCredential: { loadCredential(from: authURL, now: context.now) },
-                fetch: { await fetchUsage(credential: $0, transport: transport, now: context.now) })
+                fetch: { FetchOutcome(await fetchUsage(credential: $0, transport: transport, now: context.now)) })
         }
     }
 
@@ -143,33 +143,6 @@ public enum CodexProvider {
             if let expiresAt = credential.expiresAt, expiresAt <= now { return .failure(.credentialExpired) }
             return .success(credential)
         }
-    }
-
-    /// 凭证问题优先于退避；退避期内不发请求；得到 `.unauthorized` 时重读凭证，变化了才重试一次，不自行刷新。
-    /// 失败一律不带读数。写成与具体凭证类型无关的形式，T8b 装配时移到三家共用处。
-    static func fetchWithCredentialRetry<Credential: Equatable>(
-        context: FetchContext,
-        loadCredential: () -> Result<Credential, AgentIssue>,
-        fetch: (Credential) async -> Result<AgentReading, AgentIssue>
-    ) async -> FetchOutcome {
-        func outcome(_ result: Result<AgentReading, AgentIssue>) -> FetchOutcome {
-            switch result {
-            case .success(let reading): return FetchOutcome(reading: reading, issue: nil)
-            case .failure(let issue): return FetchOutcome(reading: nil, issue: issue)
-            }
-        }
-        let credential: Credential
-        switch loadCredential() {
-        case .success(let loaded): credential = loaded
-        case .failure(let issue): return FetchOutcome(reading: nil, issue: issue)
-        }
-        if let until = context.backoffUntil { return FetchOutcome(reading: nil, issue: .backoff(until: until)) }
-
-        let first = await fetch(credential)
-        guard first == .failure(.unauthorized), case .success(let renewed) = loadCredential(), renewed != credential else {
-            return outcome(first)
-        }
-        return outcome(await fetch(renewed))
     }
 
     /// JSON 数字 → Double；布尔值（JSONSerialization 同样桥接为 NSNumber）、字符串与非有限值视为无效。
