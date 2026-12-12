@@ -58,9 +58,7 @@ public enum ClaudeUsageParser {
 
     /// Int 或 Double → 四舍五入的百分比；布尔值、字符串、非有限值与放不进 Int 的数都视为无效。
     private static func roundedPercent(_ value: Any?) -> Int? {
-        // JSONSerialization 把 true/false 也桥接成 NSNumber，需按类型排除
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        return Int(exactly: number.doubleValue.rounded(.toNearestOrAwayFromZero))
+        jsonNumber(value).flatMap { Int(exactly: $0.rounded(.toNearestOrAwayFromZero)) }
     }
 
     private static func modelDisplayName(_ item: [String: Any]) -> String? {

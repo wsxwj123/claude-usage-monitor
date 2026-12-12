@@ -105,3 +105,10 @@ extension FetchOutcome {
         }
     }
 }
+
+/// JSON 数字 → Double，供四家解析共用；布尔值（JSONSerialization 同样桥接为 NSNumber）、字符串与非有限值视为无效。
+func jsonNumber(_ value: Any?) -> Double? {
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+          number.doubleValue.isFinite else { return nil }
+    return number.doubleValue
+}

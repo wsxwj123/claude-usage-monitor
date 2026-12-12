@@ -31,7 +31,7 @@ public enum CodexProvider {
         base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
         guard let payload = Data(base64Encoded: base64),
               let claims = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
-              let seconds = number(claims["exp"]) else { return nil }
+              let seconds = jsonNumber(claims["exp"]) else { return nil }
         return Date(timeIntervalSince1970: seconds)
     }
 
@@ -60,13 +60,13 @@ public enum CodexProvider {
             guard let group = group as? [String: Any] else { return }
             for key in ["primary_window", "secondary_window"] {
                 guard let window = group[key] as? [String: Any],
-                      let usedPercent = number(window["used_percent"]),
+                      let usedPercent = jsonNumber(window["used_percent"]),
                       let percent = Int(exactly: usedPercent.rounded(.toNearestOrAwayFromZero)),
-                      let windowSeconds = number(window["limit_window_seconds"]).flatMap({ Int(exactly: $0) }) else { continue }
-                let remainingSeconds = number(window["reset_after_seconds"])
+                      let windowSeconds = jsonNumber(window["limit_window_seconds"]).flatMap({ Int(exactly: $0) }) else { continue }
+                let remainingSeconds = jsonNumber(window["reset_after_seconds"])
                 // 剩余时间等于整个窗口且用量为 0：窗口尚未开始计时，重置时间没有意义
                 let notStarted = usedPercent == 0 && remainingSeconds == Double(windowSeconds)
-                let resetsAt = number(window["reset_at"]).map { Date(timeIntervalSince1970: $0) }
+                let resetsAt = jsonNumber(window["reset_at"]).map { Date(timeIntervalSince1970: $0) }
                     ?? remainingSeconds.map { now.addingTimeInterval($0) }
                 let duration = Fmt.durationLabel(seconds: windowSeconds)
                 append(base: id(windowSeconds), label: label(duration), shortLabel: shortLabel(duration),
@@ -87,9 +87,9 @@ public enum CodexProvider {
         // 没有任何限额窗口的账号（按花费计费）只有一个花费上限
         if windows.isEmpty, let spendControl = root["spend_control"] as? [String: Any],
            let limit = spendControl["individual_limit"] as? [String: Any],
-           let percent = number(limit["used_percent"]).flatMap({ Int(exactly: $0.rounded(.toNearestOrAwayFromZero)) }) {
+           let percent = jsonNumber(limit["used_percent"]).flatMap({ Int(exactly: $0.rounded(.toNearestOrAwayFromZero)) }) {
             append(base: "spend_control", label: "额度", shortLabel: "额度", percent: percent,
-                   resetsAt: number(limit["reset_at"]).map { Date(timeIntervalSince1970: $0) }, notStarted: false)
+                   resetsAt: jsonNumber(limit["reset_at"]).map { Date(timeIntervalSince1970: $0) }, notStarted: false)
         }
 
         return windows.isEmpty ? .failure(.unparseable) : .success(windows)
@@ -143,13 +143,6 @@ public enum CodexProvider {
             if let expiresAt = credential.expiresAt, expiresAt <= now { return .failure(.credentialExpired) }
             return .success(credential)
         }
-    }
-
-    /// JSON 数字 → Double；布尔值（JSONSerialization 同样桥接为 NSNumber）、字符串与非有限值视为无效。
-    private static func number(_ value: Any?) -> Double? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.isFinite else { return nil }
-        return number.doubleValue
     }
 }
 

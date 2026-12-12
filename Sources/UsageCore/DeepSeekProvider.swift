@@ -284,9 +284,7 @@ public enum DeepSeekProvider {
         if let text = value as? String {
             return Double(text.trimmingCharacters(in: .whitespaces)).flatMap { $0.isFinite ? $0 : nil }
         }
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.isFinite else { return nil }
-        return number.doubleValue
+        return jsonNumber(value)
     }
 
     /// 计数累加：非数字按 0；单个值或累加结果超出 Int 范围时停在上下限，不溢出。

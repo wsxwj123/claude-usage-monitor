@@ -68,7 +68,7 @@ public enum AntigravityProvider {
             var ranked: [(rank: Int, window: QuotaWindow)] = []
             for bucket in group["buckets"] as? [Any] ?? [] {
                 guard let bucket = bucket as? [String: Any], !isTrue(bucket["disabled"]),
-                      let remaining = number(bucket["remainingFraction"]) else { continue }
+                      let remaining = jsonNumber(bucket["remainingFraction"]) else { continue }
                 let window = text(bucket["window"])
                 // 没有窗口名可显示的 bucket 无法生成行名，跳过
                 guard let rawName = window ?? text(bucket["displayName"]) else { continue }
@@ -187,13 +187,6 @@ public enum AntigravityProvider {
     private static func text(_ value: Any?) -> String? {
         guard let text = value as? String, !text.isEmpty else { return nil }
         return text
-    }
-
-    /// JSON 数字 → Double；布尔值（JSONSerialization 同样桥接为 NSNumber）、字符串与非有限值视为无效。
-    private static func number(_ value: Any?) -> Double? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.isFinite else { return nil }
-        return number.doubleValue
     }
 
     /// 只认 JSON 布尔 true；数字 1 桥接后也能转成 Bool，需按类型排除。
