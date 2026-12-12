@@ -1,0 +1,5 @@
+{"five_hour":null,"seven_day":{"utilization":null},
+ "seven_day_sonnet":null,"seven_day_opus":null,"extra_usage":null,"cedar_ember":null,"tangelo":null,
+ "limits":[{"kind":"session","percent":20,"resets_at":"2026-12-12T08:20:00Z"},
+           {"kind":"weekly_all","percent":14,"resets_at":"2026-12-16T03:00:00Z"},
+           {"kind":"weekly_scoped","percent":6,"resets_at":"2026-12-16T03:00:00Z","scope":{"model":{"display_name":"Fable"}}}]}

@@ -1,0 +1,7 @@
+{"response":{"description":"Models within a group share limits.","groups":[
+  {"displayName":"Gemini Models","description":"Gemini 4 …","buckets":[
+    {"bucketId":"gemini-weekly","displayName":"Weekly Limit","window":"weekly","remainingFraction":0.01784295,"resetTime":"2026-12-13T03:20:57Z"},
+    {"bucketId":"gemini-5h","displayName":"Five Hour Limit","window":"5h","remainingFraction":0.9371302,"resetTime":"2026-12-12T07:51:15Z"}]},
+  {"displayName":"Claude and GPT models","buckets":[
+    {"bucketId":"3p-weekly","displayName":"Weekly Limit","window":"weekly","remainingFraction":1},
+    {"bucketId":"3p-5h","displayName":"Five Hour Limit","window":"5h","remainingFraction":1}]}]}}
