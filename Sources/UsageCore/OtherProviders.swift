@@ -1,20 +1,5 @@
-// 接口桩：INTERFACE 3.6–3.9。
+// 接口桩：INTERFACE 3.7–3.9。
 import Foundation
-
-public struct CodexCredential: Equatable, Sendable, CustomStringConvertible {
-    public let accessToken: String
-    public let accountID: String
-    public let expiresAt: Date?
-    public var description: String { fatalError("未实现") }
-}
-public enum CodexProvider {
-    public static let usageURL = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
-    public static func parseAuth(_ data: Data) -> Result<CodexCredential, AgentIssue> { fatalError("未实现") }
-    public static func jwtExpiry(_ jwt: String) -> Date? { fatalError("未实现") }
-    public static func parseUsage(_ data: Data, now: Date) -> Result<[QuotaWindow], AgentIssue> { fatalError("未实现") }
-    public static func fetchUsage(credential: CodexCredential, transport: HTTPTransport, now: Date) async -> Result<AgentReading, AgentIssue> { fatalError("未实现") }
-    public static func makeFetcher(_ environment: ProviderEnvironment) -> AgentFetcher { fatalError("未实现") }
-}
 
 public struct DeepSeekCredentials: Equatable, Sendable, CustomStringConvertible {
     public let apiKey: String?
