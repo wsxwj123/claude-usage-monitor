@@ -1,51 +1,64 @@
 import AppKit
 import SwiftUI
 import Combine
+import UsageCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
-    private let usageStore = UsageStore()
-    private let settingsStore = SettingsStore()
+    private var settingsStore: SettingsStore!
+    private var usageStore: UsageStore!
+    /// 当前自动刷新循环使用的间隔；只有间隔真的变了才重建循环，否则改任何设置都会把睡眠计时归零。
+    private var autoRefreshInterval = AppSettings.minimumRefreshInterval
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // 不在 Dock 显示
 
+        // 启动顺序固定：旧 HTTP 缓存清理 → 旧额度缓存迁移 → 设置 → 调度器。
+        // 迁移必须先于 UsageStore：它在初始化时读取各家状态键。
+        let defaults = UserDefaults.standard
+        let environment = ProviderEnvironment.live()
+        if let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            _ = LegacyHTTPCachePurge.run(libraryDirectory: library, bundleID: Bundle.main.bundleIdentifier,
+                                         defaults: defaults, fileManager: .default)
+        }
+        LegacyMigration.migrateUsageCache(defaults: defaults, now: Date())
+        settingsStore = SettingsStore(defaults: defaults) {
+            Providers.detectLoggedIn(homeDirectory: environment.homeDirectory,
+                                     fileExists: { FileManager.default.fileExists(atPath: $0) },
+                                     keychainItemExists: Providers.liveKeychainItemProbe)
+        }
+        usageStore = UsageStore(defaults: defaults, fetchers: Providers.makeFetchers(environment),
+                                enabledAgents: settingsStore.settings.enabledAgents)
+
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            button.title = "CL --%"
             button.target = self
             button.action = #selector(togglePopover(_:))
-            button.imagePosition = .imageLeft
+            button.imagePosition = .imageOnly
         }
 
+        // 面板高度随内容变化；内容区的限高与滚动在 PopoverView 内
+        let hosting = NSHostingController(rootView: PopoverView(usageStore: usageStore, settingsStore: settingsStore))
+        hosting.sizingOptions = .preferredContentSize
         popover = NSPopover()
-        popover.contentSize = NSSize(width: 420, height: 460)
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(
-            rootView: PopoverView(usageStore: usageStore, settingsStore: settingsStore)
-        )
+        popover.contentViewController = hosting
 
-        // 监听 usage / settings 变化更新菜单栏标题
-        usageStore.$usage
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateMenuBarTitle() }
-            .store(in: &cancellables)
-        usageStore.$isPaused
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateMenuBarTitle() }
-            .store(in: &cancellables)
-        settingsStore.$settings
-            .receive(on: RunLoop.main)
-            .sink { [weak self] settings in
-                self?.usageStore.updateInterval(settings.refreshIntervalSeconds)
-                self?.updateMenuBarTitle()
+        // @Published 在 willSet 阶段发布：回调里一律使用随事件送来的新值，不回读 store 上的旧值。
+        // 订阅建立时会立即收到当前值，菜单栏因此在启动时就画出缓存数据。
+        usageStore.$states
+            .sink { [weak self] states in
+                guard let self else { return }
+                self.drawMenubar(Menubar.model(settings: self.settingsStore.settings, states: states))
             }
             .store(in: &cancellables)
-
-        usageStore.start(intervalSeconds: settingsStore.settings.refreshIntervalSeconds)
+        settingsStore.$settings
+            .dropFirst()
+            .sink { [weak self] settings in self?.settingsChanged(settings) }
+            .store(in: &cancellables)
 
         // 系统外观切换时刷新菜单栏配色
         DistributedNotificationCenter.default.addObserver(
@@ -54,47 +67,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
             object: nil
         )
+
+        // 自动刷新循环先睡眠后刷新，启动后的第一次刷新靠下面这次强制刷新
+        autoRefreshInterval = settingsStore.settings.refreshIntervalSeconds
+        usageStore.startAutoRefresh(intervalSeconds: autoRefreshInterval)
+        Task { [usageStore] in await usageStore?.refresh(force: true) }
+    }
+
+    private func settingsChanged(_ settings: AppSettings) {
+        // 启用集合以设置为准：关闭的家在这里被取消并清数值，新开启的家立即刷新（退避中的不会发请求）
+        let newlyEnabled = settings.enabledAgents.subtracting(usageStore.enabledAgents)
+        usageStore.setEnabledAgents(settings.enabledAgents)
+        if !newlyEnabled.isEmpty {
+            Task { [usageStore] in await usageStore?.refresh(force: true, only: newlyEnabled) }
+        }
+
+        let interval = max(AppSettings.minimumRefreshInterval, settings.refreshIntervalSeconds)
+        if interval != autoRefreshInterval {
+            autoRefreshInterval = interval
+            usageStore.startAutoRefresh(intervalSeconds: interval)
+        }
+        drawMenubar(Menubar.model(settings: settings, states: usageStore.states))
     }
 
     @objc private func appearanceChanged() {
         DispatchQueue.main.async { [weak self] in
-            self?.updateMenuBarTitle()
+            guard let self else { return }
+            self.drawMenubar(Menubar.model(settings: self.settingsStore.settings, states: self.usageStore.states))
         }
     }
 
-    private func updateMenuBarTitle() {
+    private func drawMenubar(_ model: MenubarModel) {
         guard let button = statusItem.button else { return }
-        let s = settingsStore.settings
-
-        struct Cell { let label: String; let percent: Int? }
-        var cells: [Cell] = []
-        switch s.menubarMetric {
-        case .session:
-            cells.append(Cell(label: "5h", percent: usageStore.usage.sessionPercent))
-        case .weekAll:
-            cells.append(Cell(label: "周", percent: usageStore.usage.weekAllPercent))
-        case .weekScoped:
-            cells.append(Cell(label: usageStore.usage.weekScopedLabel ?? "模型",
-                              percent: usageStore.usage.weekScopedPercent))
-        case .all:
-            cells.append(Cell(label: "5h", percent: usageStore.usage.sessionPercent))
-            cells.append(Cell(label: "周",  percent: usageStore.usage.weekAllPercent))
-        }
-
         button.attributedTitle = NSAttributedString()
         button.title = ""
-        button.image = renderTwoLineImage(cells: cells.map { ($0.label, $0.percent) },
-                                          dimmed: usageStore.isPaused)
+        button.image = renderTwoLineImage(model)
         button.imagePosition = .imageOnly
     }
 
-    /// 两行布局：上行 label 小字灰、下行 percent 大字渐变色。透明背景。
-    private func renderTwoLineImage(cells: [(label: String, percent: Int?)], dimmed: Bool) -> NSImage {
+    /// 两行布局：上行 label 小字灰、下行数值大字（百分比按渐变色，金额为中性色，告警为红色）。透明背景。
+    private func renderTwoLineImage(_ model: MenubarModel) -> NSImage {
         let isDark = isMenubarDark()
-        let alpha: CGFloat = dimmed ? 0.55 : 1.0
+        let alpha: CGFloat = model.dimmed ? 0.55 : 1.0
 
         let labelFont = NSFont.systemFont(ofSize: 8.5, weight: .medium)
-        let percentFont = NSFont.systemFont(ofSize: 11.5, weight: .bold)
+        let valueFont = NSFont.systemFont(ofSize: 11.5, weight: .bold)
 
         // 标签灰色，跟随菜单栏外观
         let labelColor: NSColor = (isDark
@@ -104,41 +121,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let cellGap: CGFloat = 7
         let menubarHeight: CGFloat = 22
 
-        // 测量每个 cell 宽度（取标签和百分比的较大值）
-        var cellSizes: [(label: NSSize, percent: NSSize, cellWidth: CGFloat)] = []
-        for cell in cells {
-            let labelAttr = NSAttributedString(string: cell.label, attributes: [.font: labelFont])
-            let percentText = cell.percent.map { "\($0)%" } ?? "--%"
-            let percentAttr = NSAttributedString(string: percentText, attributes: [.font: percentFont])
-            let lsz = labelAttr.size()
-            let psz = percentAttr.size()
-            cellSizes.append((lsz, psz, max(lsz.width, psz.width)))
+        // 文字在这里一次排好，绘制闭包只负责落笔；每格宽取标签与数值的较大值
+        let cells = model.cells.map { cell -> (label: NSAttributedString, value: NSAttributedString, width: CGFloat) in
+            // 告警（余额不足）用渐变色的红色端，与高百分比的红保持同一色调
+            let valueColor = gradientColor(percent: cell.isAlert ? 100 : cell.percent, isDark: isDark)
+                .withAlphaComponent(alpha)
+            let label = NSAttributedString(string: cell.label, attributes: [.font: labelFont, .foregroundColor: labelColor])
+            let value = NSAttributedString(string: cell.value, attributes: [.font: valueFont, .foregroundColor: valueColor])
+            return (label, value, max(label.size().width, value.size().width))
         }
-        let totalWidth = cellSizes.reduce(0) { $0 + $1.cellWidth } + cellGap * CGFloat(max(0, cells.count - 1))
+        let totalWidth = cells.reduce(0) { $0 + $1.width } + cellGap * CGFloat(max(0, cells.count - 1))
 
         let image = NSImage(size: NSSize(width: max(totalWidth, 1), height: menubarHeight), flipped: false) { _ in
             var x: CGFloat = 0
-            for (i, cell) in cells.enumerated() {
-                let (lsz, psz, cw) = cellSizes[i]
-                let labelAttr = NSAttributedString(string: cell.label, attributes: [
-                    .font: labelFont,
-                    .foregroundColor: labelColor
-                ])
-                let percentText = cell.percent.map { "\($0)%" } ?? "--%"
-                let percentColor = self.gradientColor(percent: cell.percent, isDark: isDark)
-                    .withAlphaComponent(alpha)
-                let percentAttr = NSAttributedString(string: percentText, attributes: [
-                    .font: percentFont,
-                    .foregroundColor: percentColor
-                ])
-
-                // 上行 label（居中、底部 y≈12），下行 percent（居中、底部 y≈0）
-                let labelX = x + (cw - lsz.width) / 2
-                let percentX = x + (cw - psz.width) / 2
-                labelAttr.draw(at: NSPoint(x: labelX, y: 12))
-                percentAttr.draw(at: NSPoint(x: percentX, y: -1))
-
-                x += cw + cellGap
+            for cell in cells {
+                // 上行 label（居中、底部 y≈12），下行数值（居中、底部 y≈0）
+                cell.label.draw(at: NSPoint(x: x + (cell.width - cell.label.size().width) / 2, y: 12))
+                cell.value.draw(at: NSPoint(x: x + (cell.width - cell.value.size().width) / 2, y: -1))
+                x += cell.width + cellGap
             }
             return true
         }
@@ -146,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return image
     }
 
-    /// 绿(120°)→红(0°) 渐变；自动跟随菜单栏外观调整亮度/饱和度保证对比
+    /// 绿(120°)→红(0°) 渐变；自动跟随菜单栏外观调整亮度/饱和度保证对比。percent 为 nil 时用中性色。
     private func gradientColor(percent: Int?, isDark: Bool) -> NSColor {
         guard let raw = percent else {
             return isDark ? .white : .black
@@ -173,7 +173,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(sender)
         } else {
-            usageStore.refresh()
+            // 打开面板触发一次非强制刷新：120 秒内成功过的家跳过
+            Task { [usageStore] in await usageStore?.refresh(force: false) }
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
