@@ -12,7 +12,14 @@ let package = Package(
             path: "Sources/ClaudeUsageMonitor"
         ),
         .target(
+            // 第三方 zstd v1.5.7 单文件解码器，来源与校验见 Sources/CZstd/README.md
+            name: "CZstd",
+            path: "Sources/CZstd",
+            exclude: ["LICENSE", "README.md"]
+        ),
+        .target(
             name: "UsageCore",
+            dependencies: ["CZstd"],
             path: "Sources/UsageCore"
         ),
         .testTarget(
@@ -22,7 +29,7 @@ let package = Package(
         ),
         .testTarget(
             name: "UnitTests",
-            dependencies: ["UsageCore"],
+            dependencies: ["UsageCore", "CZstd"],
             path: "tests/unit"
         )
     ]
