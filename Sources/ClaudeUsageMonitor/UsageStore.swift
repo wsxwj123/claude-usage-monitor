@@ -61,15 +61,15 @@ final class UsageStore: ObservableObject {
     }
 
     private func reload(force: Bool) async {
-        // 非强制(定时器/popover)：TTL 防抖 + 限流退避，任一命中都跳过本次请求(保留上次值)。
-        // 手动刷新按钮 force=true 可绕过二者主动试探。
-        if !force {
-            if let last = lastUpdated, Date().timeIntervalSince(last) < cacheTTL {
-                return
-            }
-            if let until = backoffUntil, Date() < until {
-                return
-            }
+        // TTL 防抖只挡定时器/popover；手动刷新按钮 force=true 可绕过。
+        if !force, let last = lastUpdated, Date().timeIntervalSince(last) < cacheTTL {
+            return
+        }
+        // 限流退避对手动刷新同样生效：429 是账号级配额，连点刷新只会把限流窗口越拖越长。
+        if let until = backoffUntil, Date() < until {
+            let left = Int(until.timeIntervalSinceNow.rounded(.up))
+            usage.error = "接口限流中，显示上次数据（\(left)s 后自动重试）"
+            return
         }
 
         isRefreshing = true
