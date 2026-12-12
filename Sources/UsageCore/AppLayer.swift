@@ -1,4 +1,4 @@
-// 接口桩：INTERFACE 3.11–3.12（调度器与菜单栏模型，待实现）。
+// 接口桩：INTERFACE 3.11（调度器，待实现）。
 import Foundation
 import Combine
 
@@ -13,22 +13,4 @@ import Combine
     public func refresh(force: Bool, only: Set<AgentID>? = nil) async { fatalError("未实现") }
     public func startAutoRefresh(intervalSeconds: Int) { fatalError("未实现") }
     public func stopAutoRefresh() { fatalError("未实现") }
-}
-
-public struct MenubarCell: Equatable, Sendable {
-    public let label: String
-    public let value: String
-    public let percent: Int?
-    public let isAlert: Bool
-}
-public struct MenubarModel: Equatable, Sendable {
-    public let cells: [MenubarCell]
-    public let dimmed: Bool
-}
-public struct MenubarWindowOption: Equatable, Sendable { public let id: String; public let title: String }
-
-public enum Menubar {
-    public static func effectiveAgent(settings: AppSettings) -> AgentID? { fatalError("未实现") }
-    public static func windowOptions(for agent: AgentID, reading: AgentReading?, current: String) -> [MenubarWindowOption] { fatalError("未实现") }
-    public static func model(settings: AppSettings, states: [AgentID: AgentState]) -> MenubarModel { fatalError("未实现") }
 }
