@@ -134,12 +134,18 @@ public enum ClaudeCredentials {
 
     struct SubprocessResult: Equatable {
         let status: Int32
-        let exitedNormally: Bool    // false 表示被信号终止（含超时后的 SIGTERM）
+        let exitedNormally: Bool    // false 表示结果不可用：被信号终止、超时（子进程之后怎样结束都算）或输出没读完
         let output: Data
     }
 
-    /// 运行子进程并收集标准输出；超过 `timeout` 秒未结束则终止它。无法启动返回 nil。
-    /// 参数以数组传入，不经过 shell。
+    // 超时后的三段宽限，合计 2.5 秒：`runSubprocess` 必定在 `timeout` + 3 秒内返回。
+    private static let terminateGrace: TimeInterval = 1     // SIGTERM 之后等子进程退出
+    private static let killGrace: TimeInterval = 1          // SIGKILL 之后等系统回收
+    private static let drainGrace: TimeInterval = 0.5       // 子进程结束后等后台队列读完管道里已有的输出
+
+    /// 运行子进程并收集标准输出。无法启动返回 nil。参数以数组传入，不经过 shell。
+    /// 超过 `timeout` 秒未结束：先 SIGTERM，`terminateGrace` 后仍未退出再 SIGKILL，结果一律 `exitedNormally == false`。
+    /// 返回时间只取决于子进程本身：不等管道 EOF，孙进程继承了标准输出也不会让函数停住（孙进程不由本函数终止）。
     static func runSubprocess(executable: URL, arguments: [String], timeout: TimeInterval) -> SubprocessResult? {
         let process = Process()
         process.executableURL = executable
@@ -148,19 +154,91 @@ public enum ClaudeCredentials {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
         } catch {
             return nil
         }
-        // 终止后管道写端关闭，下面的读取随即返回
-        let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        watchdog.cancel()
+
+        // 输出由读事件在后台队列收集：子进程写满管道缓冲也不会停住，调用线程只按时限等待。
+        // 读端设为非阻塞（只影响本进程这一端），管道读空时 read 立即返回，不会卡住后台队列。
+        let readEnd = pipe.fileHandleForReading
+        let descriptor = readEnd.fileDescriptor
+        _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
+        let collected = SubprocessOutput()
+        /// 读完管道里现有的数据；返回 true 表示已到 EOF 或读取出错，之后不必再读。
+        func readAvailable() -> Bool {
+            var chunk = [UInt8](repeating: 0, count: 16 * 1024)
+            while true {
+                let count = read(descriptor, &chunk, chunk.count)
+                if count > 0 {
+                    collected.append(chunk[..<count])
+                    continue
+                }
+                if count == 0 { return true }   // EOF
+                let code = errno
+                if code == EINTR { continue }
+                return code != EAGAIN           // EAGAIN：管道暂时读空；其余为读取错误
+            }
+        }
+        let outputQueue = DispatchQueue(label: "UsageCore.runSubprocess.output", qos: .userInitiated)
+        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: outputQueue)
+        let drained = DispatchSemaphore(value: 0)
+        source.setEventHandler { if readAvailable() { source.cancel() } }
+        source.setCancelHandler {
+            // 取消后的最后一次读取：拿走子进程结束前已写进管道的内容，然后关闭读端
+            _ = readAvailable()
+            try? readEnd.close()
+            drained.signal()
+        }
+        source.resume()
+
+        var timedOut = false
+        var reaped = true
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            timedOut = true
+            process.terminate()
+            if exited.wait(timeout: .now() + terminateGrace) == .timedOut {
+                // SIGTERM 被忽略或屏蔽：SIGKILL 无法被忽略。仍在运行说明尚未被回收，这个 pid 还属于它
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                reaped = exited.wait(timeout: .now() + killGrace) == .success
+            }
+        }
+
+        // 子进程自己写出的内容在它结束时已全部进入管道，读完现有数据即可。
+        // 不等 EOF：孙进程继承了写端时，EOF 要到它退出才出现。
+        source.cancel()
+        // 后台队列在时限内没读完（系统极度繁忙）：输出可能不完整，按失败归类，不把半截内容当成结果
+        let outputComplete = drained.wait(timeout: .now() + drainGrace) == .success
+        let output = collected.snapshot()
+
+        guard reaped else {
+            // SIGKILL 后仍未被回收（极少见）：进程还在运行时读取 terminationStatus 会抛出 ObjC 异常
+            return SubprocessResult(status: SIGKILL, exitedNormally: false, output: output)
+        }
         return SubprocessResult(status: process.terminationStatus,
-                                exitedNormally: process.terminationReason == .exit, output: output)
+                                exitedNormally: !timedOut && outputComplete && process.terminationReason == .exit,
+                                output: output)
+    }
+}
+
+/// 子进程输出的收集缓冲：后台队列追加，调用线程取快照。加锁是因为调用线程按时限等待，不保证后台已经停手。
+private final class SubprocessOutput: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func append(_ bytes: ArraySlice<UInt8>) {
+        lock.lock()
+        defer { lock.unlock() }
+        data.append(contentsOf: bytes)
+    }
+
+    func snapshot() -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
     }
 }
 

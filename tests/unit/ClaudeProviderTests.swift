@@ -428,6 +428,54 @@ func organizationIDDistinguishesAbsentFromUnreadable(_ json: String, _ expected:
         executable: URL(fileURLWithPath: "/nonexistent-dir/no-such-tool"), arguments: [], timeout: 1) == nil)
 }
 
+/// 超时后的返回上限：`timeout` 加不超过 3 秒的宽限，与子进程是否响应信号、是否留下孙进程无关。
+private let subprocessGraceLimit: TimeInterval = 3
+
+private func runShell(_ script: String, timeout: TimeInterval) throws -> (result: ClaudeCredentials.SubprocessResult, elapsed: TimeInterval) {
+    let started = Date()
+    let result = try #require(ClaudeCredentials.runSubprocess(
+        executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], timeout: timeout))
+    return (result, Date().timeIntervalSince(started))
+}
+
+@Test(.timeLimit(.minutes(1))) func subprocessIgnoringSIGTERMIsKilledAfterGrace() throws {
+    // 被忽略的信号在 exec 后仍被忽略：sleep 不响应 SIGTERM，只有 SIGKILL 能结束它
+    let stubborn = try runShell("trap '' TERM; exec /bin/sleep 30", timeout: 0.3)
+    #expect(stubborn.elapsed < 0.3 + subprocessGraceLimit)
+    #expect(stubborn.result == .init(status: SIGKILL, exitedNormally: false, output: Data()))
+    #expect(ClaudeCredentials.keychainLookup(from: stubborn.result) == .failed)
+    #expect(Providers.keychainItemExists(from: stubborn.result) == nil)
+}
+
+@Test(.timeLimit(.minutes(1))) func subprocessTimeoutIsNeverReportedAsNormalExit() throws {
+    // 子进程捕获 SIGTERM 后以 0 退出：仍按超时归类，已输出的半截内容不会被当成完整结果
+    let graceful = try runShell("trap 'exit 0' TERM; echo partial; while :; do /bin/sleep 0.1; done", timeout: 0.3)
+    #expect(graceful.elapsed < 0.3 + subprocessGraceLimit)
+    #expect(!graceful.result.exitedNormally)
+    #expect(graceful.result.output == Data("partial\n".utf8))
+    #expect(ClaudeCredentials.keychainLookup(from: graceful.result) == .failed)
+    #expect(Providers.keychainItemExists(from: graceful.result) == nil)
+}
+
+@Test(.timeLimit(.minutes(1))) func subprocessReturnsWhileGrandchildHoldsPipe() throws {
+    // 孙进程继承了标准输出，子进程自己先退出：管道写端仍开着，EOF 要等孙进程结束才到
+    let exited = try runShell("/bin/sleep 6 & echo out; exit 44", timeout: 10)
+    #expect(exited.elapsed < subprocessGraceLimit)
+    #expect(exited.result == .init(status: 44, exitedNormally: true, output: Data("out\n".utf8)))
+
+    // 三种情况叠加：超时、子进程忽略 SIGTERM、孙进程持有管道
+    let hung = try runShell("trap '' TERM; /bin/sleep 6 & echo out; exec /bin/sleep 30", timeout: 0.3)
+    #expect(hung.elapsed < 0.3 + subprocessGraceLimit)
+    #expect(hung.result == .init(status: SIGKILL, exitedNormally: false, output: Data("out\n".utf8)))
+}
+
+@Test(.timeLimit(.minutes(1))) func subprocessCollectsOutputLargerThanPipeBuffer() throws {
+    // 超过管道缓冲（64 KB）的输出必须边运行边读，否则子进程阻塞在写入直到超时
+    let large = try runShell("i=0; while [ $i -lt 4000 ]; do echo 0123456789012345678901234567890123456789012345678; i=$((i+1)); done", timeout: 20)
+    #expect(large.result.exitedNormally && large.result.status == 0)
+    #expect(large.result.output.count == 4000 * 50)
+}
+
 // MARK: 取数流程（临时 home + 假 transport / 钥匙串）
 
 private struct FetchSetup {
