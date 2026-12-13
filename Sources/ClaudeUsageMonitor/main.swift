@@ -16,6 +16,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // 不在 Dock 显示
 
+        // 图标先建好并画上占位（`--`），不等设置与数据：首次启动的登录检测要运行钥匙串子进程，可能耗时数秒
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(togglePopover(_:))
+            button.imagePosition = .imageOnly
+        }
+        drawMenubar(Menubar.model(settings: AppSettings(), states: [:]))
+
         // 启动顺序固定：旧 HTTP 缓存清理 → 旧额度缓存迁移 → 设置 → 调度器。
         // 迁移必须先于 UsageStore：它在初始化时读取各家状态键。
         let defaults = UserDefaults.standard
@@ -25,20 +34,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                          defaults: defaults, fileManager: .default)
         }
         LegacyMigration.migrateUsageCache(defaults: defaults, now: Date())
+
+        // 与 SettingsStore.init 的第一步判断相同：已有可解码的新版设置时它不做登录检测，这里直接完成启动
+        if let data = defaults.data(forKey: SettingsStore.key), (try? JSONDecoder().decode(AppSettings.self, from: data)) != nil {
+            finishLaunching(defaults: defaults, environment: environment, detected: nil)
+            return
+        }
+        // 没有可用的新版设置（首次启动、从 0.2.8 升级）：登录检测放到后台队列，启动的后半段挂起等结果，
+        // 主线程照常处理事件；拿到结果后在主线程走完其余步骤
+        let homeDirectory = environment.homeDirectory
+        Task { [weak self] in
+            let detected = await withCheckedContinuation { continuation in
+                // 子进程的等待是阻塞调用，放到全局队列，不占用协作线程池
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: Self.detectLoggedIn(homeDirectory: homeDirectory))
+                }
+            }
+            self?.finishLaunching(defaults: defaults, environment: environment, detected: detected)
+        }
+    }
+
+    private nonisolated static func detectLoggedIn(homeDirectory: URL) -> Set<AgentID> {
+        Providers.detectLoggedIn(homeDirectory: homeDirectory,
+                                 fileExists: { FileManager.default.fileExists(atPath: $0) },
+                                 keychainItemExists: Providers.liveKeychainItemProbe)
+    }
+
+    /// 启动的后半段：设置 → 调度器 → 面板 → 订阅 → 自动刷新 → 首次强制刷新。
+    /// `detected` 为后台预先算好的登录检测结果；nil 表示启动时判断不需要检测。
+    private func finishLaunching(defaults: UserDefaults, environment: ProviderEnvironment, detected: Set<AgentID>?) {
         settingsStore = SettingsStore(defaults: defaults) {
-            Providers.detectLoggedIn(homeDirectory: environment.homeDirectory,
-                                     fileExists: { FileManager.default.fileExists(atPath: $0) },
-                                     keychainItemExists: Providers.liveKeychainItemProbe)
+            // 正常情况下只返回算好的结果。上面的判断与 SettingsStore 不一致时（预期不会发生）退回当场检测，
+            // 结果仍然正确，代价是这一次阻塞主线程
+            detected ?? Self.detectLoggedIn(homeDirectory: environment.homeDirectory)
         }
         usageStore = UsageStore(defaults: defaults, fetchers: Providers.makeFetchers(environment),
                                 enabledAgents: settingsStore.settings.enabledAgents)
-
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem.button {
-            button.target = self
-            button.action = #selector(togglePopover(_:))
-            button.imagePosition = .imageOnly
-        }
 
         // 面板高度随内容变化；内容区的限高与滚动在 PopoverView 内
         let hosting = NSHostingController(rootView: PopoverView(usageStore: usageStore, settingsStore: settingsStore))
@@ -169,12 +200,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func togglePopover(_ sender: Any?) {
-        guard let button = statusItem.button else { return }
+        // 首次启动的登录检测还没完成时面板尚未建好，点击不做任何事
+        guard let button = statusItem.button, let popover, let usageStore else { return }
         if popover.isShown {
             popover.performClose(sender)
         } else {
             // 打开面板触发一次非强制刷新：120 秒内成功过的家跳过
-            Task { [usageStore] in await usageStore?.refresh(force: false) }
+            Task { await usageStore.refresh(force: false) }
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
