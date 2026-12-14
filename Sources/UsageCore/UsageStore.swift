@@ -90,18 +90,24 @@ import Combine
         startAutoRefresh(every: .seconds(max(AppSettings.minimumRefreshInterval, intervalSeconds)))
     }
 
-    /// 间隔下限由公开入口保证；本函数另供单测以短间隔验证循环本身。
-    func startAutoRefresh(every interval: Duration) {
+    /// 间隔下限由公开入口保证；本函数另供单测以短间隔验证循环本身，并可替换睡眠实现、等待返回的循环任务结束。
+    @discardableResult
+    func startAutoRefresh(every interval: Duration,
+                          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) -> Task<Void, Never> {
         autoRefreshTask?.cancel()
-        autoRefreshTask = Task { [weak self] in
+        let task = Task { @MainActor [weak self] in
             while true {
                 // 睡眠被取消（停止或被新循环替换）即退出
-                do { try await Task.sleep(for: interval) } catch { return }
-                guard let store = self else { return }
+                do { try await sleep(interval) } catch { return }
+                // 定时器已到点后才到达的取消不会让睡眠抛错，须在此再查一次。
+                // 本检查到 refresh 登记并发起取数之间没有挂起点，同在主 actor 上的停止或替换无法插入其间
+                guard !Task.isCancelled, let store = self else { return }
                 // 定时刷新不强制：受 TTL 与退避约束
                 await store.refresh(force: false)
             }
         }
+        autoRefreshTask = task
+        return task
     }
 
     public func stopAutoRefresh() {

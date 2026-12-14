@@ -102,6 +102,52 @@ private func backoffOnly(_ consecutive: Int, until: Date) -> AgentState {
     store.stopAutoRefresh()
 }
 
+/// 第一次睡眠停在 release 上且不响应取消，放行后正常返回：模拟定时器已到点、取消来不及让睡眠抛错。
+/// 之后各次一律按已取消抛错，保证循环必定结束。
+private func sleepReturningNormallyOnce(entered: Gate, release: Gate) -> @Sendable (Duration) async throws -> Void {
+    let count = Box(0)
+    return { _ in
+        guard count.update({ c -> Int in c += 1; return c }) == 1 else { throw CancellationError() }
+        entered.open()
+        await release.wait()
+    }
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func loopCancelledAfterTimerFiredDoesNotRefresh() async {
+    let suite = TestSuite(); defer { suite.remove() }
+    let calls = Box(0)
+    let fetcher: AgentFetcher = { _ in calls.update { $0 += 1 }; return FetchOutcome(reading: reading(1), issue: nil) }
+    let store = UsageStore(defaults: suite.defaults, fetchers: [.codex: fetcher], enabledAgents: [.codex], now: { referenceNow })
+
+    // 停止：取消发生在睡眠期间，睡眠随后正常返回
+    var entered = Gate(), release = Gate()
+    let stopped = store.startAutoRefresh(every: .seconds(1), sleep: sleepReturningNormallyOnce(entered: entered, release: release))
+    await entered.wait()
+    store.stopAutoRefresh()
+    release.open()
+    await stopped.value
+    #expect(calls.get() == 0, "停止后的循环不再发起刷新")
+
+    // 被新循环替换：同样的时序
+    (entered, release) = (Gate(), Gate())
+    let replaced = store.startAutoRefresh(every: .seconds(1), sleep: sleepReturningNormallyOnce(entered: entered, release: release))
+    await entered.wait()
+    store.startAutoRefresh(every: .seconds(3600))
+    release.open()
+    await replaced.value
+    #expect(calls.get() == 0, "被替换的循环不再发起刷新")
+    store.stopAutoRefresh()
+
+    // 对照：未取消时，睡眠返回后照常刷新一次
+    (entered, release) = (Gate(), Gate())
+    let running = store.startAutoRefresh(every: .seconds(1), sleep: sleepReturningNormallyOnce(entered: entered, release: release))
+    await entered.wait()
+    release.open()
+    await running.value
+    #expect(calls.get() == 1)
+    store.stopAutoRefresh()
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func autoRefreshRespectsSuccessTTL() async {
     let suite = TestSuite(); defer { suite.remove() }
     let calls = Box(0)
