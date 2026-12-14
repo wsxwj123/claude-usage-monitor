@@ -10,8 +10,9 @@ permissions:
 
 jobs:
   build-and-test:
-    # macos-15 自带 Xcode 16 / Swift 6 工具链，swift-testing 内置
-    runs-on: macos-15
+    # macos-15-intel（x64 标准机）自带 Xcode 16 / Swift 6 工具链，swift-testing 内置。
+    # 不用 arm64 的 macos-15：2026-12 其容量紧张，作业多次排队约 15 分钟后因分不到机器被取消。
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
