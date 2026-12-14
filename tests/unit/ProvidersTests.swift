@@ -93,3 +93,29 @@ private final class Recorder: @unchecked Sendable {
     #expect(await fetchers[.antigravity]?(context) == FetchOutcome(reading: nil, issue: .notRunning))
     #expect(pids.all == ["4242"])
 }
+
+@Test func credentialRetryTriggersOnlyOnUnauthorizedOrRejectedAPIKey() async {
+    final class Counter: @unchecked Sendable { var loads = 0; var fetched: [Int] = [] }
+    func run(_ firstIssue: AgentIssue?) async -> (outcome: FetchOutcome, counter: Counter) {
+        let counter = Counter()
+        let outcome = await Providers.fetchWithCredentialRetry(
+            context: FetchContext(now: Date(timeIntervalSince1970: 1_797_049_500), previous: nil, backoffUntil: nil),
+            loadCredential: { counter.loads += 1; return .success(counter.loads) },   // 每次读到的凭证都不同
+            fetch: { credential in
+                counter.fetched.append(credential)
+                return FetchOutcome(reading: nil, issue: credential == 1 ? firstIssue : nil)
+            })
+        return (outcome, counter)
+    }
+    for issue in [AgentIssue.unauthorized, .apiKeyRejected] {
+        let retried = await run(issue)
+        #expect(retried.counter.fetched == [1, 2])
+        #expect(retried.outcome.issue == nil)
+    }
+    for issue in [nil, AgentIssue.rateLimited(retryAfter: nil), .httpStatus(500), .credentialExpired, .notRunning, .unparseable] {
+        let single = await run(issue)
+        #expect(single.counter.fetched == [1])
+        #expect(single.counter.loads == 1)
+        #expect(single.outcome.issue == issue)
+    }
+}

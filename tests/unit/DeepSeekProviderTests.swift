@@ -451,3 +451,61 @@ private final class DeepSeekHome: @unchecked Sendable {
     #expect(partialOutcome.reading?.platform?.issue == .unauthorized)
     #expect(partialLog.requests.count == 3)
 }
+
+// MARK: API key 失效提示（INTERFACE 3.7 边界表）
+
+@Test func rejectedAPIKeyIsReportedOnlyWhenPlatformSuppliesBalance() async {
+    let all = creds(apiKey, platformToken)
+    // 余额接口 401/403 而平台概要成功：余额用平台数据，整家提示 API key 失效，平台行不受影响
+    for status in [401, 403] {
+        #expect(await fetch(all, balance: .status(status))
+                == FetchOutcome(reading: reading(balanceFromPlatform, fullPlatform), issue: .apiKeyRejected))
+    }
+    // 用量的非限流失败仍只进平台行
+    #expect(await fetch(all, balance: .status(401), amount: .status(503))
+            == FetchOutcome(reading: reading(balanceFromPlatform, DeepSeekPlatformStats(currency: "CNY", totalCost: 1234.56, last30Days: nil, issue: .httpStatus(503))),
+                            issue: .apiKeyRejected))
+    // 限流优先：本周期不出现 apiKeyRejected
+    #expect(await fetch(all, balance: .status(401), amount: .status(429, retryAfter: "45"))
+            == FetchOutcome(reading: reading(balanceFromPlatform, DeepSeekPlatformStats(currency: "CNY", totalCost: 1234.56, last30Days: nil, issue: nil)),
+                            issue: .rateLimited(retryAfter: 45)))
+    // 平台概要也失败：没有读数，仍是整家 unauthorized（或限流）
+    #expect(await fetch(all, balance: .status(401), summary: .body(#"{"code":40003}"#)) == FetchOutcome(reading: nil, issue: .unauthorized))
+    #expect(await fetch(all, balance: .status(403), summary: .status(429, retryAfter: "7")) == FetchOutcome(reading: nil, issue: .rateLimited(retryAfter: 7)))
+    #expect(await fetch(creds(apiKey, nil), balance: .status(401)) == FetchOutcome(reading: nil, issue: .unauthorized))
+    // 余额接口的其他失败由平台补上时不提示
+    for reply in [Reply.status(500), .error(.timedOut), .body("oops")] {
+        #expect(await fetch(all, balance: reply) == FetchOutcome(reading: reading(balanceFromPlatform, fullPlatform), issue: nil))
+    }
+}
+
+@Test func rejectedAPIKeyTriggersCredentialRereadAndSingleRetry() async {
+    @Sendable func yaml(key: String) -> Data {
+        Data(fixtureText("deepseek/credentials.yaml").replacingOccurrences(of: apiKey, with: key).utf8)
+    }
+    @Sendable func balanceAuthorizations(_ log: RequestLog) -> [String?] {
+        log.requests.filter { $0.url?.host == "api.deepseek.com" }.map { $0.value(forHTTPHeaderField: "Authorization") }
+    }
+    // 重试后仍被拒绝：原样返回第二次结果，不再重试
+    let stillRejected = DeepSeekHome()
+    stillRejected.write(yaml(key: "key-1"))
+    let stillLog = RequestLog()
+    let stillOutcome = await stillRejected.run { [unowned stillRejected] request in
+        stillRejected.write(yaml(key: "key-2"))
+        return try await makeTransport(stillLog, balance: .status(401))(request)
+    }
+    #expect(stillOutcome == FetchOutcome(reading: reading(balanceFromPlatform, fullPlatform), issue: .apiKeyRejected))
+    #expect(balanceAuthorizations(stillLog) == ["Bearer key-1", "Bearer key-2"])
+    #expect(stillLog.requests.count == 6)
+
+    // 重读时文件已不可用（被删）：保留第一次结果及其读数
+    let removed = DeepSeekHome()
+    removed.write(yaml(key: "key-1"))
+    let removedLog = RequestLog()
+    let removedOutcome = await removed.run { [unowned removed] request in
+        try? FileManager.default.removeItem(at: removed.credentialsURL)
+        return try await makeTransport(removedLog, balance: .status(401))(request)
+    }
+    #expect(removedOutcome == FetchOutcome(reading: reading(balanceFromPlatform, fullPlatform), issue: .apiKeyRejected))
+    #expect(removedLog.requests.count == 3)
+}

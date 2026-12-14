@@ -48,19 +48,18 @@ public enum AgentIssue: Error, Codable, Equatable, Sendable {
         case .unparseable:
             return "\(name) 数据格式无法识别，显示上次数据"
         case .apiKeyRejected:
-            fatalError("未实现：apiKeyRejected")
+            // 固定文案：该 case 只由 DeepSeek 产生。余额是本次从平台取得的，不写"显示上次数据"
+            return "DeepSeek API key 未通过验证，余额改用平台数据；请在 DeepSeek Harness 中更新 API key"
         }
     }
 
     /// true → 橙色提示（可自行恢复的降级）；false → 红色。
     public var isDegraded: Bool {
         switch self {
-        case .credentialExpired, .unauthorized, .rateLimited, .backoff, .notRunning:
+        case .credentialExpired, .unauthorized, .apiKeyRejected, .rateLimited, .backoff, .notRunning:
             return true
         case .notLoggedIn, .credentialUnreadable, .network, .httpStatus, .serviceError, .unparseable:
             return false
-        case .apiKeyRejected:
-            fatalError("未实现：apiKeyRejected")
         }
     }
 

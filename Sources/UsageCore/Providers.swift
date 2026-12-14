@@ -74,7 +74,8 @@ public enum Providers {
 }
 
 extension Providers {
-    /// 凭证问题优先于退避；退避期内不发请求；整家结果为 `.unauthorized` 时重读凭证，变化了才重试一次，不自行刷新。
+    /// 凭证问题优先于退避；退避期内不发请求；整家结果为 `.unauthorized` 或 `.apiKeyRejected` 时重读凭证，
+    /// 变化了才重试一次，不自行刷新。`.apiKeyRejected` 只由 DeepSeek 产生，其余各家的行为与只看 `.unauthorized` 时相同。
     /// 凭证读取失败一律不带读数。
     static func fetchWithCredentialRetry<Credential: Equatable>(
         context: FetchContext,
@@ -89,7 +90,8 @@ extension Providers {
         if let until = context.backoffUntil { return FetchOutcome(reading: nil, issue: .backoff(until: until)) }
 
         let first = await fetch(credential)
-        guard first.issue == .unauthorized, case .success(let renewed) = loadCredential(), renewed != credential else {
+        guard first.issue == .unauthorized || first.issue == .apiKeyRejected,
+              case .success(let renewed) = loadCredential(), renewed != credential else {
             return first
         }
         return await fetch(renewed)

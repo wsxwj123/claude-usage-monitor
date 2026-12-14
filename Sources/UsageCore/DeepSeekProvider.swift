@@ -186,9 +186,12 @@ public enum DeepSeekProvider {
                                              last30Days: success(amountResult) ?? previous?.last30Days,
                                              issue: platformIssue)
         }
+        // 走到这里而余额接口为 401/403，说明余额来自平台概要：API key 已失效，要让用户看到。
+        // 限流优先；余额接口的其他失败（断网、5xx 等）不提示，下个周期自然恢复
+        let apiKeyIssue: AgentIssue? = balanceFailure == .unauthorized ? .apiKeyRejected : nil
         return FetchOutcome(reading: AgentReading(windows: [], balance: balance, platform: platform,
                                                   source: .deepseekAPI, dataTime: context.now),
-                            issue: rateLimit)
+                            issue: rateLimit ?? apiKeyIssue)
     }
 
     public static func makeFetcher(_ environment: ProviderEnvironment) -> AgentFetcher {
