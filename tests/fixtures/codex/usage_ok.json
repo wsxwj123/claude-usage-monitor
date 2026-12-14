@@ -1,0 +1,8 @@
+{"plan_type":"plus","user_id":"user-SENTINEL","account_id":"SENTINEL-ACCOUNT","email":"SENTINEL@example.com",
+ "rate_limit":{"allowed":true,"limit_reached":false,
+   "primary_window":{"used_percent":37,"limit_window_seconds":18000,"reset_after_seconds":17833,"reset_at":1797067333},
+   "secondary_window":{"used_percent":12,"limit_window_seconds":604800,"reset_after_seconds":604633,"reset_at":1797654133}},
+ "code_review_rate_limit":null,"additional_rate_limits":null,
+ "credits":{"has_credits":false,"unlimited":false,"overage_limit_reached":false,"balance":"0","approx_local_messages":[0,0],"approx_cloud_messages":[0,0]},
+ "spend_control":{"reached":false,"individual_limit":null},"model_usage":{},"rate_limit_reached_type":null,"promo":null,
+ "rate_limit_reset_credits":{"available_count":1,"applicable_available_count":1}}

@@ -7,7 +7,29 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "ClaudeUsageMonitor",
+            dependencies: ["UsageCore"],
             path: "Sources/ClaudeUsageMonitor"
+        ),
+        .target(
+            // 第三方 zstd v1.5.7 单文件解码器，来源与校验见 Sources/CZstd/README.md
+            name: "CZstd",
+            path: "Sources/CZstd",
+            exclude: ["LICENSE", "README.md"]
+        ),
+        .target(
+            name: "UsageCore",
+            dependencies: ["CZstd"],
+            path: "Sources/UsageCore"
+        ),
+        .testTarget(
+            name: "AcceptanceTests",
+            dependencies: ["UsageCore"],
+            path: "tests/acceptance"
+        ),
+        .testTarget(
+            name: "UnitTests",
+            dependencies: ["UsageCore", "CZstd"],
+            path: "tests/unit"
         )
     ]
 )

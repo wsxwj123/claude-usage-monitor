@@ -1,40 +1,40 @@
 import SwiftUI
+import UsageCore
 
 struct PopoverView: View {
     @ObservedObject var usageStore: UsageStore
     @ObservedObject var settingsStore: SettingsStore
     @State private var showSettings = false
+    @State private var contentHeight: CGFloat = 0
+
+    /// 顶栏、分隔线与上下留白占用的高度（估算值），从面板总高上限中扣除后才是内容区的上限。
+    private static let chromeHeight: CGFloat = 76
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            if usageStore.isPaused {
-                pausedBanner
+            Divider()
+            // ScrollView 没有固有高度：量出内容高度后显式设高，不超过上限时面板贴合内容，超过时在面板内滚动
+            ScrollView(.vertical) {
+                sections
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+                    })
             }
-            Divider()
-            percentSection
-            Divider()
-            footer
+            .frame(height: min(contentHeight, maxContentHeight))
+            .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
         }
         .padding(14)
-        .frame(width: 420)   // 三栏(5h/周/单模型)并排，窄了"重置 X月X日 HH:MM"会折行
+        .frame(width: 440)   // 一行放名称、进度条、百分比与"重置 X月X日 HH:MM"，再窄进度条就没有长度了
         .sheet(isPresented: $showSettings) {
-            SettingsView(settingsStore: settingsStore)
+            SettingsView(settingsStore: settingsStore, usageStore: usageStore)
         }
     }
 
-    private var pausedBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "pause.circle.fill").foregroundColor(.orange)
-            Text(usageStore.pausedReason ?? "已暂停更新")
-                .font(.caption)
-                .foregroundColor(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-        }
-        .padding(8)
-        .background(Color.orange.opacity(0.12))
-        .cornerRadius(6)
+    /// 面板总高不超过屏幕可见高度减 80pt。
+    private var maxContentHeight: CGFloat {
+        let visibleHeight = NSScreen.main?.visibleFrame.height ?? 800
+        return max(120, visibleHeight - 80 - Self.chromeHeight)
     }
 
     private var header: some View {
@@ -42,14 +42,15 @@ struct PopoverView: View {
             Text("Claude Usage")
                 .font(.headline)
             Spacer()
-            Button(action: { usageStore.refresh(force: true) }) {
+            // 手动刷新全部已启用的家；退避中的家由调度器拦下，不发请求
+            Button(action: { Task { await usageStore.refresh(force: true) } }) {
                 ZStack {
-                    if usageStore.isRefreshing {
+                    if usageStore.refreshing.isEmpty {
+                        Image(systemName: "arrow.clockwise")
+                    } else {
                         ProgressView()
                             .progressViewStyle(.circular)
                             .controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
                     }
                 }
                 .frame(width: 18, height: 18)
@@ -73,64 +74,125 @@ struct PopoverView: View {
         }
     }
 
-    private var percentSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 14) {
-                percentColumn(title: "5h",
-                              percent: usageStore.usage.sessionPercent,
-                              reset: usageStore.usage.sessionResetText,
-                              color: tintForPercent(usageStore.usage.sessionPercent))
-                Divider().frame(height: 80)
-                percentColumn(title: "周",
-                              percent: usageStore.usage.weekAllPercent,
-                              reset: usageStore.usage.weekAllResetText,
-                              color: tintForPercent(usageStore.usage.weekAllPercent))
-                if settingsStore.settings.showScopedWeek {
-                    Divider().frame(height: 80)
-                    percentColumn(title: usageStore.usage.weekScopedLabel ?? "单模型",
-                                  percent: usageStore.usage.weekScopedPercent,
-                                  reset: usageStore.usage.weekScopedResetText,
-                                  color: tintForPercent(usageStore.usage.weekScopedPercent))
-                }
+    private var sections: some View {
+        // 启用集合以设置为准；AgentID.allCases 的顺序即显示顺序
+        let agents = AgentID.allCases.filter(settingsStore.settings.enabledAgents.contains)
+        let now = Date()
+        return VStack(alignment: .leading, spacing: 12) {
+            if agents.isEmpty {
+                Text("在设置中启用至少一个 agent")
+                    .font(.callout)
+                    .foregroundColor(.secondary)
             }
-            if let err = usageStore.usage.error {
-                Text(err)
-                    .font(.caption)
-                    .foregroundColor(usageStore.usage.isDegraded ? .orange : .red)
-                    .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(agents.enumerated()), id: \.element) { index, agent in
+                if index > 0 { Divider() }
+                agentSection(agent, now: now)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func agentSection(_ agent: AgentID, now: Date) -> some View {
+        let state = usageStore.states[agent] ?? AgentState()
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(agent.info.displayName)
+                .font(.subheadline.weight(.semibold))
+            if agent == .deepseek {
+                balanceRows(state.reading, now: now)
+            } else if let windows = state.reading?.windows, !windows.isEmpty {
+                ForEach(windows, id: \.id) { window in
+                    windowRow(label: window.label, percent: window.usedPercent,
+                              trailing: window.notStarted ? "未开始" : window.resetsAt.map { "重置 \(Fmt.resetText($0, timeZone: .current))" })
+                }
+            } else {
+                windowRow(label: "额度", percent: nil, trailing: nil)
+            }
+            if let issue = state.issue {
+                issueText(issue, agent: agent, now: now)
+            }
+            if let reading = state.reading {
+                Text("数据时间 \(Fmt.dataTimeText(reading.dataTime, now: now, timeZone: .current)) · \(reading.source.displayName)")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
         }
     }
 
-    private func percentColumn(title: String, percent: Int?, reset: String?, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
+    /// 每窗口一行：名称、进度条、百分比、重置时间。percent 为 nil 表示无数据：进度条为空、显示 --%。
+    private func windowRow(label: String, percent: Int?, trailing: String?) -> some View {
+        let color = tintForPercent(percent)
+        return HStack(spacing: 8) {
+            Text(label)
                 .font(.caption)
-                .foregroundColor(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text("\(percent ?? 0)")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundColor(color)
-                    .monospacedDigit()
-                Text("%")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(color)
-            }
-            Text("剩余 \(Fmt.remaining(percent))")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-            ProgressView(value: Double(percent ?? 0) / 100.0)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: 120, alignment: .leading)
+            // 进度条长度按 0…100 钳制，文字显示原值（服务端可能给出超过 100 的百分比）
+            ProgressView(value: Double(max(0, min(100, percent ?? 0))) / 100.0)
                 .progressViewStyle(.linear)
                 .tint(color)
-            if let reset {
-                Text("重置 \(reset)")
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+            Text(Fmt.percentText(percent))
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(color)
+                .frame(width: 44, alignment: .trailing)
+            Text(trailing ?? "")
+                .font(.system(size: 10))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+                .frame(width: 112, alignment: .trailing)
+        }
+    }
+
+    /// 余额型的一节（目前只有 DeepSeek）：余额、充值与赠送、平台累计花费与近 30 天用量。
+    @ViewBuilder
+    private func balanceRows(_ reading: AgentReading?, now: Date) -> some View {
+        let balance = reading?.balance
+        let insufficient = balance?.isInsufficient == true
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(balance.map { Fmt.money(currency: $0.currency, amount: $0.total) } ?? "--")
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(insufficient ? .red : .primary)
+            if insufficient {
+                Text("余额不足")
+                    .font(.caption)
+                    .foregroundColor(.red)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        if let balance {
+            let parts = [balance.toppedUp.map { "充值 \(Fmt.money(currency: balance.currency, amount: $0))" },
+                         balance.granted.map { "赠送 \(Fmt.money(currency: balance.currency, amount: $0))" }].compactMap { $0 }
+            if !parts.isEmpty {
+                Text(parts.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        if let platform = reading?.platform {
+            if let totalCost = platform.totalCost {
+                // 平台币种缺失只会出现在旧数据解码的边角情况，此时退到余额的币种
+                Text("累计花费 \(Fmt.money(currency: platform.currency ?? balance?.currency ?? "", amount: totalCost).trimmingCharacters(in: .whitespaces))")
+                    .font(.caption)
+            }
+            if let usage = platform.last30Days {
+                // 输入 = 缓存命中 + 缓存未命中
+                Text("近 30 天：\(Fmt.tokenCount(usage.requests)) 次请求 · 输入 \(Fmt.tokenCount(usage.cacheHitTokens + usage.cacheMissTokens))（缓存命中 \(Fmt.tokenCount(usage.cacheHitTokens))）· 输出 \(Fmt.tokenCount(usage.outputTokens))")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // 平台部分的问题只影响这几行，余额行照常显示
+            if let issue = platform.issue {
+                issueText(issue, agent: .deepseek, now: now)
+            }
+        }
+    }
+
+    private func issueText(_ issue: AgentIssue, agent: AgentID, now: Date) -> some View {
+        Text(issue.message(agent: agent, now: now))
+            .font(.caption)
+            .foregroundColor(issue.isDegraded ? .orange : .red)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func tintForPercent(_ percent: Int?) -> Color {
@@ -141,67 +203,11 @@ struct PopoverView: View {
         let hue = (120 - 120 * t) / 360.0
         return Color(hue: hue, saturation: 0.80, brightness: 0.85)
     }
-
-    private var footer: some View {
-        HStack {
-            if let t = usageStore.lastUpdated {
-                Text("更新于 \(t.formatted(date: .omitted, time: .standard))")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
-            Spacer()
-        }
-    }
 }
 
-struct SettingsView: View {
-    @ObservedObject var settingsStore: SettingsStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var launchAtLogin: Bool = LaunchAtLogin.isEnabled
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("设置").font(.headline)
-
-            Picker("菜单栏显示", selection: $settingsStore.settings.menubarMetric) {
-                ForEach(AppSettings.MenubarMetric.allCases, id: \.self) { m in
-                    Text(m.label).tag(m)
-                }
-            }
-            Toggle("菜单栏显示百分比数字", isOn: $settingsStore.settings.menubarShowPercent)
-            Toggle("显示本周单模型占比", isOn: $settingsStore.settings.showScopedWeek)
-
-            Divider()
-
-            Toggle("开机自动启动", isOn: $launchAtLogin)
-                .onChange(of: launchAtLogin) { newValue in
-                    let ok = LaunchAtLogin.setEnabled(newValue)
-                    if !ok {
-                        launchAtLogin = LaunchAtLogin.isEnabled
-                    }
-                }
-
-            HStack {
-                Text("刷新间隔")
-                Spacer()
-                Picker("", selection: $settingsStore.settings.refreshIntervalSeconds) {
-                    Text("3 分钟").tag(180)
-                    Text("5 分钟").tag(300)
-                    Text("10 分钟").tag(600)
-                }
-                .labelsHidden()
-                .frame(width: 120)
-            }
-
-            Spacer()
-
-            HStack {
-                Spacer()
-                Button("完成") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(18)
-        .frame(width: 360, height: 400)
+private struct ContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
