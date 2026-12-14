@@ -97,8 +97,16 @@ struct DSCase: Sendable, CustomTestStringConvertible {
     var platformOut: DeepSeekPlatformStats? = nil
     let issue: AgentIssue?
     let urls: Set<String>
+    var balanceAuths: [String]? = nil   // 余额请求的 Authorization 依次应为；nil = 每个都是 Bearer dsKey
+    var requestCount: Int? = nil        // 请求总数；nil = urls.count
+    var rotateKeyTo: String? = nil      // 非 nil：余额接口只认这个新 key，旧 key 被拒（401）的同时把凭证文件里的 key 换成它
     var testDescription: String { name }
 }
+/// credentials.yaml 只把 API key 换成给定值（平台令牌不变）。
+func dsCredentials(apiKey: String) -> Data {
+    json(fixtureText("deepseek/credentials.yaml").replacingOccurrences(of: dsKey, with: apiKey))
+}
+let dsPlatformNoUsage = DeepSeekPlatformStats(currency: "CNY", totalCost: 1234.56, last30Days: nil, issue: nil)
 let dsCases: [DSCase] = [
     .init(name: "三项都成功", balanceOut: dsBalanceB, platformOut: dsFullPlatform, issue: nil, urls: [dsB, dsS, dsAShanghai]),
     .init(name: "值带引号且 issuer 带尾斜杠", credentials: fixture("deepseek/credentials_quoted.yaml"),
@@ -128,17 +136,43 @@ let dsCases: [DSCase] = [
     .init(name: "退避中_不发任何请求", backoff: true, balanceOut: nil, issue: .backoff(until: T0 + 300), urls: []),
     .init(name: "洛杉矶时区_30 天范围按本地日计算", timeZone: losAngeles, balanceOut: dsBalanceB, platformOut: dsFullPlatform, issue: nil,
           urls: [dsB, dsS, dsALosAngeles]),
+    // —— 2026-12-14 修订：余额接口 API key 被拒（INTERFACE 3.7 边界表与验收点 ①–④）——
+    .init(name: "API key 被拒后用户已换新 key_重读凭证重试一次并用新余额", credentials: dsCredentials(apiKey: "key-1"), balance: .status(401, retryAfter: nil),
+          balanceOut: dsBalanceB, platformOut: dsFullPlatform, issue: nil, urls: [dsB, dsS, dsAShanghai],
+          balanceAuths: ["Bearer key-1", "Bearer key-2"], requestCount: 6, rotateKeyTo: "key-2"),
+    .init(name: "API key 被拒 401 而平台正常_余额改用平台数据并提示更新 key", credentials: dsCredentials(apiKey: "key-1"), balance: .status(401, retryAfter: nil),
+          balanceOut: dsBalanceS, platformOut: dsFullPlatform, issue: .apiKeyRejected, urls: [dsB, dsS, dsAShanghai], balanceAuths: ["Bearer key-1"]),
+    .init(name: "API key 被拒 403 而平台正常_与 401 相同", credentials: dsCredentials(apiKey: "key-1"), balance: .status(403, retryAfter: nil),
+          balanceOut: dsBalanceS, platformOut: dsFullPlatform, issue: .apiKeyRejected, urls: [dsB, dsS, dsAShanghai], balanceAuths: ["Bearer key-1"]),
+    .init(name: "API key 被拒且平台用量限流_限流优先且即使 key 已更新也不重试", credentials: dsCredentials(apiKey: "key-1"),
+          balance: .status(401, retryAfter: nil), amount: .status(429, retryAfter: "45"),
+          balanceOut: dsBalanceS, platformOut: dsPlatformNoUsage, issue: .rateLimited(retryAfter: 45), urls: [dsB, dsS, dsAShanghai],
+          balanceAuths: ["Bearer key-1"], rotateKeyTo: "key-2"),
+    // 反向用例：这些情形修订前后都不该出现新提示
+    .init(name: "公开余额 5xx 而平台正常_用平台余额且无提示", balance: .status(503, retryAfter: nil),
+          balanceOut: dsBalanceS, platformOut: dsFullPlatform, issue: nil, urls: [dsB, dsS, dsAShanghai]),
+    .init(name: "公开余额断网而平台正常_用平台余额且无提示", balance: .error(.notConnectedToInternet),
+          balanceOut: dsBalanceS, platformOut: dsFullPlatform, issue: nil, urls: [dsB, dsS, dsAShanghai]),
+    .init(name: "只有 API key 且被拒_仍为凭证未通过并保留上次数据", credentials: json("refs:\n  DEEPSEEK_API_KEY: \(dsKey)\n"), balance: .status(401, retryAfter: nil),
+          balanceOut: nil, issue: .unauthorized, urls: [dsB]),
 ]
 
 @Test(arguments: dsCases)
 func DeepSeek取数端到端_三请求合并限流取最严与凭证作用域(_ c: DSCase) async {
     let home = makeTempDir(); defer { removeDir(home) }
-    if let data = c.credentials { put(data, home.appendingPathComponent(".dsh/.credentials.yaml")) }
+    let credentialsURL = home.appendingPathComponent(".dsh/.credentials.yaml")
+    if let data = c.credentials { put(data, credentialsURL) }
+    let rotateKeyTo = c.rotateKeyTo
     let routes: [String: (Resp, String)] = ["/user/balance": (c.balance, "deepseek/balance_ok.json"),
                                             "/api/v0/users/get_user_summary": (c.summary, "deepseek/summary_ok.json"),
                                             "/api/v0/usage/by_api_key/amount": (c.amount, "deepseek/amount_ok.json")]
     let transport = FakeTransport { request, _ in
         guard let (resp, okFixture) = routes[request.url!.path] else { throw URLError(.unsupportedURL) }
+        if let newKey = rotateKeyTo, request.url!.path == "/user/balance" {
+            if request.value(forHTTPHeaderField: "Authorization") == "Bearer \(newKey)" { return (200, [:], fixture(okFixture)) }
+            put(dsCredentials(apiKey: newKey), credentialsURL)   // 旧 key 被拒时，用户已在 Harness 中换了新 key
+            return (401, [:], Data())
+        }
         switch resp {
         case .ok: return (200, [:], fixture(okFixture))
         case let .status(code, retryAfter): return (code, retryAfter.map { ["retry-after": $0] } ?? [:], Data())
@@ -157,14 +191,17 @@ func DeepSeek取数端到端_三请求合并限流取最严与凭证作用域(_ 
     #expect(outcome == FetchOutcome(reading: expectedReading, issue: c.issue))
     let sent = transport.requests.get()
     #expect(Set(sent.map { $0.url!.absoluteString }) == c.urls)
-    #expect(sent.count == c.urls.count)
+    #expect(sent.count == (c.requestCount ?? c.urls.count))
+    var expectedAuths = c.balanceAuths ?? []
     for request in sent {
         #expect(request.httpMethod == "GET")
         #expect(request.timeoutInterval == 15)
         if request.url!.host == "api.deepseek.com" {
-            #expect(headers(request) == ["authorization": "Bearer \(dsKey)", "accept": "application/json"])
+            let auth = c.balanceAuths == nil ? "Bearer \(dsKey)" : (expectedAuths.isEmpty ? "（多出的余额请求）" : expectedAuths.removeFirst())
+            #expect(headers(request) == ["authorization": auth, "accept": "application/json"])
         } else {
             #expect(headers(request) == ["x-dsh-auth-token": dsToken, "x-client-platform": "web", "accept": "application/json"])
         }
     }
+    #expect(expectedAuths.isEmpty, "余额请求少于预期：还差 \(expectedAuths)")
 }

@@ -15,6 +15,8 @@ let issueCases: [IssueCase] = [
     .init(issue: .credentialExpired, agent: .codex, message: "Codex 登录已过期，显示上次数据；打开 Codex（App 或运行 codex）一次即可续期", degraded: true),
     .init(issue: .credentialExpired, agent: .claude, message: "Claude 登录已过期，显示上次数据；运行一次 Claude Code 即可自动续期", degraded: true),
     .init(issue: .unauthorized, agent: .deepseek, message: "DeepSeek 凭证未通过验证，显示上次数据；请在 DeepSeek Harness 中重新登录", degraded: true),
+    // 2026-12-14 修订：DeepSeek API key 失效而余额改用平台数据（橙色）
+    .init(issue: .apiKeyRejected, agent: .deepseek, message: "DeepSeek API key 未通过验证，余额改用平台数据；请在 DeepSeek Harness 中更新 API key", degraded: true),
     .init(issue: .rateLimited(retryAfter: 574), agent: .claude, message: "接口限流中，显示上次数据（已自动延长重试）；打开 Claude Desktop 可避免限流", degraded: true),
     .init(issue: .rateLimited(retryAfter: nil), agent: .codex, message: "接口限流中，显示上次数据（已自动延长重试）", degraded: true),
     .init(issue: .backoff(until: T0 + 90.2), agent: .claude, message: "接口限流中，显示上次数据（91s 后自动重试）；打开 Claude Desktop 可避免限流", degraded: true),

@@ -143,6 +143,16 @@ let decodeCases: [DecodeCase] = [
         let s = try JSONDecoder().decode(AgentState.self, from: json(#"{"lastSuccess":"昨天","backoff":"x","issue":42}"#))
         #expect(s == AgentState())
     },
+    // 2026-12-14 修订：带新问题类型的状态能存能取，重开 app 后提示不丢
+    .init(name: "AgentState 问题为 API key 未通过_编码再解码相等") {
+        var s = AgentState()
+        s.reading = AgentReading(windows: [], balance: dsBalanceS, platform: dsFullPlatform, source: .deepseekAPI, dataTime: T0)
+        s.issue = .apiKeyRejected
+        s.lastAttempt = T0
+        let decoded = try JSONDecoder().decode(AgentState.self, from: JSONEncoder().encode(s))
+        #expect(decoded == s)
+        #expect(decoded.issue == .apiKeyRejected)
+    },
     .init(name: "AgentReading 缺数据时间_解码失败") {
         #expect(throws: (any Error).self) { try JSONDecoder().decode(AgentReading.self, from: json(#"{"windows":[],"source":"codexAPI"}"#)) }
     },

@@ -44,6 +44,9 @@ let menubarCases: [MenubarCase] = [
     .init(name: "DeepSeek 无读数", agent: .deepseek, enabled: [.deepseek], states: { [.deepseek: AgentState()] }, cells: [Cell("DS", "--", nil)]),
     .init(name: "所选的家有问题_变暗且保留上次数值", enabled: [.claude],
           states: { [.claude: st(reading(claudeNew, .claudeOAuth, T0), .rateLimited(retryAfter: nil))] }, cells: [Cell("5h", "20%", 20)], dimmed: true),
+    // 2026-12-14 修订：余额是本次从平台取得的，也照样变暗
+    .init(name: "DeepSeek API key 未通过_显示本次平台余额且变暗", agent: .deepseek, enabled: [.deepseek],
+          states: { [.deepseek: st(ds("CNY", 23.45494151), .apiKeyRejected)] }, cells: [Cell("DS", "¥23.45", nil)], dimmed: true),
     .init(name: "其他家有问题_不变暗", enabled: [.claude, .codex],
           states: { [.claude: st(reading(claudeNew, .claudeOAuth, T0)), .codex: st(nil, .unauthorized)] }, cells: [Cell("5h", "20%", 20)]),
     .init(name: "所选的家被关闭_显示第一个已启用的", agent: .claude, enabled: [.codex, .antigravity],

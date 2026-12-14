@@ -7,6 +7,7 @@ public enum AgentIssue: Error, Codable, Equatable, Sendable {
     case credentialUnreadable   // 凭证存在但读不出
     case credentialExpired      // 本地判定已过期，或凭证存在但 token 为空串；未发请求
     case unauthorized           // HTTP 401/403，或 DeepSeek 平台 code 40002/40003
+    case apiKeyRejected         // 仅 DeepSeek：余额接口（API key）得到 401/403，而余额已由平台接口取得（见 3.7）
     case rateLimited(retryAfter: Int?)  // 本次请求得到 HTTP 429
     case backoff(until: Date)   // 处于退避期，本次未发请求
     case notRunning             // Antigravity 未运行或本机服务连不上
@@ -46,6 +47,8 @@ public enum AgentIssue: Error, Codable, Equatable, Sendable {
             return "\(name) 接口返回错误码 \(code)，显示上次数据"
         case .unparseable:
             return "\(name) 数据格式无法识别，显示上次数据"
+        case .apiKeyRejected:
+            fatalError("未实现：apiKeyRejected")
         }
     }
 
@@ -56,6 +59,8 @@ public enum AgentIssue: Error, Codable, Equatable, Sendable {
             return true
         case .notLoggedIn, .credentialUnreadable, .network, .httpStatus, .serviceError, .unparseable:
             return false
+        case .apiKeyRejected:
+            fatalError("未实现：apiKeyRejected")
         }
     }
 
