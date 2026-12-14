@@ -7,3 +7,7 @@ DerivedData/
 .DS_Store
 *.dmg
 *.zip
+.devflow/
+PROJECT.md
+LEARNINGS.md
+.env*

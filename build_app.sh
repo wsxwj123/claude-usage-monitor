@@ -40,8 +40,11 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# 临时 ad-hoc 签名（本机运行用）
-codesign --force --deep --sign - "${APP_DIR}" >/dev/null 2>&1 || true
+# ad-hoc 签名（未公证）。签名失败即中止：未签名的产物不应被当作构建成功
+if ! codesign --force --deep --sign - "${APP_DIR}" >/dev/null; then
+    echo "❌ 签名失败: codesign 未能对 ${APP_DIR} 完成 ad-hoc 签名，构建中止（错误信息见上方）" >&2
+    exit 1
+fi
 
 echo "✅ 构建完成: ${APP_DIR}"
 echo "👉 安装到 /Applications:  cp -R ${APP_DIR} /Applications/"

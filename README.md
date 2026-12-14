@@ -37,7 +37,7 @@ macOS 菜单栏小工具，在一处查看本机四家 AI 编程工具的额度�
 
 ### Antigravity
 
-读取 Antigravity 写在本机的服务发现文件，向它在本机启动的 language server 查询额度。只访问 `127.0.0.1`，本 app 不向 Google 发任何请求。
+读取 Antigravity 写在本机的服务发现文件，向它在本机启动的 language server 查询额度。本 app 只访问 `127.0.0.1`，自身不向 Google 发任何请求。查询请求带有 `forceRefresh: true`，每次查询都会触发 Antigravity 的 language server 自行向 Google 刷新额度，这部分流量由 Antigravity 发出，走它自己的网络与代理设置。
 
 ## 读取与外发清单
 
@@ -66,7 +66,9 @@ macOS 菜单栏小工具，在一处查看本机四家 AI 编程工具的额度�
 | `platform.deepseek.com` | `/api/v0/users/get_user_summary`、`/api/v0/usage/by_api_key/amount` | DeepSeek 累计花费、近 30 天用量 |
 | `127.0.0.1`（明文 http，端口取自发现文件） | `/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary` | Antigravity 额度 |
 
-除此之外不访问任何地址。请求走系统网络栈，app 自身不设代理。
+除此之外本 app 不访问任何地址。请求走系统网络栈，app 自身不设代理。
+
+间接外发：上表最后一行对 `127.0.0.1` 的查询带有 `forceRefresh: true`，每次查询都会触发 Antigravity 的 language server 自行向 Google 刷新额度。该请求由 Antigravity 发出，本 app 不参与，但其发生频率由本 app 的刷新间隔决定。
 
 ### 写入
 
@@ -81,6 +83,7 @@ macOS 菜单栏小工具，在一处查看本机四家 AI 编程工具的额度�
 ## 隐私说明
 
 - **只读**：不写其他工具的任何文件与钥匙串条目。
+- **钥匙串授权弹窗显示的程序名为 `security`**：Claude 的钥匙串条目经 `/usr/bin/security` 读取，因此系统弹出授权窗口时，其中显示的调用程序是 `security`，不是本 app 的名字。
 - **不刷新他人令牌**：令牌过期时只提示在原工具中续期。自行刷新会轮转 refresh token，使原工具的登录失效。
 - **凭证不落盘**：令牌、API key 只存在于一次刷新的内存中，不进入偏好设置、错误文案；核心库 `UsageCore` 不写任何日志。响应中的邮箱、用户 ID 等账户标识不解码、不保存。
 - **网络会话不落盘**：使用 ephemeral 会话，并关闭 URL 缓存、cookie 与凭证存储。
@@ -107,7 +110,13 @@ open build/ClaudeUsageMonitor.app
 cp -R build/ClaudeUsageMonitor.app /Applications/
 ```
 
-产物为 ad-hoc 签名，仅供本机使用。
+产物为 ad-hoc 签名，未经 Apple 公证。首次打开被系统拦截时，可在"系统设置 → 隐私与安全性"中放行。签名失败时 `build_app.sh` 会中止并报错。
+
+推荐按上面的步骤从源码构建。使用 Release 下载包时，先核对压缩包的 sha256 与 Release 说明中给出的值一致：
+
+```bash
+shasum -a 256 <下载的 zip 文件>
+```
 
 ## 测试
 
@@ -117,7 +126,7 @@ scripts/test.sh --filter 'AcceptanceTests\.' # 只跑验收测试
 scripts/test.sh --filter '^UnitTests\.'      # 只跑单元测试
 ```
 
-测试使用 swift-testing。只装 CommandLineTools（没有 Xcode）时，直接运行 `swift test` 会报找不到 `Testing` 模块；`scripts/test.sh` 已带上 CommandLineTools 的框架搜索路径、运行时库路径和关闭交叉导入模块的编译参数。脚本中的路径按 CommandLineTools 写死，装有完整 Xcode 的环境未经验证。
+测试使用 swift-testing。只装 CommandLineTools（没有 Xcode）时，直接运行 `swift test` 会报找不到 `Testing` 模块；`scripts/test.sh` 已带上 CommandLineTools 的框架搜索路径、运行时库路径和关闭交叉导入模块的编译参数。脚本中的路径按 CommandLineTools 写死。CI 在 GitHub 的 macOS 15 机器上用 Xcode 工具链直接运行 `swift test`。
 
 测试夹具中的令牌、金额与用量均为虚构值。
 
