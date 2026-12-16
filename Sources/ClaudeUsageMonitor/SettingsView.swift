@@ -9,23 +9,8 @@ struct SettingsView: View {
 
     var body: some View {
         let settings = settingsStore.settings
-        let enabledAgents = AgentID.allCases.filter(settings.enabledAgents.contains)
         return VStack(alignment: .leading, spacing: 14) {
             Text("设置").font(.headline)
-
-            if enabledAgents.isEmpty {
-                HStack {
-                    Text("菜单栏显示")
-                    Spacer()
-                    Text("未启用任何 agent").foregroundColor(.secondary)
-                }
-            } else {
-                Picker("菜单栏显示", selection: menubarAgentBinding) {
-                    ForEach(enabledAgents, id: \.self) { agent in
-                        Text(agent.info.displayName).tag(agent)
-                    }
-                }
-            }
 
             Divider()
 
@@ -89,13 +74,6 @@ struct SettingsView: View {
             }
             .padding(.leading, 20)
         }
-    }
-
-    /// 所选的家被关闭后菜单栏退到第一个已启用的家：选择器显示实际生效的那一家，
-    /// 已保存的选择不改写，重新开启后恢复。
-    private var menubarAgentBinding: Binding<AgentID> {
-        Binding(get: { Menubar.effectiveAgent(settings: settingsStore.settings) ?? settingsStore.settings.menubarAgent },
-                set: { settingsStore.settings.menubarAgent = $0 })
     }
 
     private func enabledBinding(_ agent: AgentID) -> Binding<Bool> {

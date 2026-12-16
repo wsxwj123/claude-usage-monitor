@@ -16,7 +16,7 @@ private func state(windows: [QuotaWindow] = [], balance: AccountBalance? = nil, 
 }
 private func settings(agent: AgentID, enabled: Set<AgentID>, windows: [String: String] = [:]) -> AppSettings {
     var settings = AppSettings()
-    settings.menubarAgent = agent
+    settings.agentOrder = [agent]
     settings.enabledAgents = enabled
     settings.menubarWindows = windows
     return settings

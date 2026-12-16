@@ -19,9 +19,8 @@ public enum Menubar {
     private static let allWindows = "all"
 
     public static func effectiveAgent(settings: AppSettings) -> AgentID? {
-        if settings.enabledAgents.contains(settings.menubarAgent) { return settings.menubarAgent }
-        // 所选的家被关闭后，按显示顺序退到第一个已启用的
-        return AgentID.allCases.first(where: settings.enabledAgents.contains)
+        // 菜单栏显示顺序中第一个已开启的家；都未开启时为 nil
+        settings.visibleAgents.first
     }
 
     public static func windowOptions(for agent: AgentID, reading: AgentReading?, current: String) -> [MenubarWindowOption] {
