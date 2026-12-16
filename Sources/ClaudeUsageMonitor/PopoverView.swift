@@ -31,6 +31,12 @@ struct PopoverView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView(settingsStore: settingsStore, usageStore: usageStore)
         }
+        // 弹窗关闭后视图与状态原样保留，onDisappear 不触发，鼠标离开事件也可能不来：
+        // 不清空的话，再次打开时上次悬停那一行的排序按钮仍然显示。
+        // 本 app 只有这一个 NSPopover，所以不按通知的 object 过滤
+        .onReceive(NotificationCenter.default.publisher(for: NSPopover.didCloseNotification)) { _ in
+            hoveredAgent = nil
+        }
     }
 
     /// 面板总高不超过屏幕可见高度减 80pt。
