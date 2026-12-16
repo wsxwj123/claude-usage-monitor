@@ -48,35 +48,43 @@ struct LoadCase: Sendable, CustomTestStringConvertible {
     var v1: String? = nil
     var detected: Set<AgentID> = []
     let expected: @Sendable () -> AppSettings
+    let menubar: AgentID?   // 2026-12-16 改写：加载后菜单栏显示的家（3.12 effectiveAgent），取代原 menubarAgent 属性的比较
     let detectCalls: Int
     var testDescription: String { name }
 }
 let v1Fixture = fixtureText("legacy/appsettings_v1.json")
 let loadCases: [LoadCase] = [
-    .init(name: "已有新版设置_直接使用且不检测",
+    // 2026-12-16 改写：该 JSON 即 0.3.0 格式（无 agentOrder），按解码规则 2 由 menubarAgent 推出顺序，菜单栏仍为 Codex
+    .init(name: "已有0点3点0格式设置_直接使用且不检测_原菜单栏家排第一",
           v2: #"{"refreshIntervalSeconds":300,"menubarAgent":"codex","enabledAgents":["codex","deepseek"],"menubarWindows":{"codex":"all"}}"#,
-          expected: { settingsWith { $0.refreshIntervalSeconds = 300; $0.menubarAgent = .codex; $0.enabledAgents = [.codex, .deepseek]; $0.menubarWindows = ["codex": "all"] } },
-          detectCalls: 0),
+          expected: { settingsWith { $0.refreshIntervalSeconds = 300; $0.agentOrder = [.codex, .claude, .deepseek, .antigravity]; $0.enabledAgents = [.codex, .deepseek]; $0.menubarWindows = ["codex": "all"] } },
+          menubar: .codex, detectCalls: 0),
+    // 2026-12-16 新增：新版格式（含 agentOrder）直接使用
+    .init(name: "已有新版设置含顺序_直接使用且不检测",
+          v2: #"{"refreshIntervalSeconds":300,"agentOrder":["antigravity","deepseek","codex","claude"],"menubarAgent":"codex","enabledAgents":["codex","claude"],"menubarWindows":{"codex":"all"}}"#,
+          expected: { settingsWith { $0.refreshIntervalSeconds = 300; $0.agentOrder = [.antigravity, .deepseek, .codex, .claude]; $0.enabledAgents = [.codex, .claude]; $0.menubarWindows = ["codex": "all"] } },
+          menubar: .codex, detectCalls: 0),
     .init(name: "新版间隔 60_抬到 180", v2: #"{"refreshIntervalSeconds":60,"enabledAgents":["claude"]}"#,
-          expected: { settingsWith { $0.enabledAgents = [.claude] } }, detectCalls: 0),
-    .init(name: "新版为空对象_取默认值且不检测", v2: "{}", expected: { AppSettings() }, detectCalls: 0),
+          expected: { settingsWith { $0.enabledAgents = [.claude] } }, menubar: .claude, detectCalls: 0),
+    .init(name: "新版为空对象_取默认值且不检测", v2: "{}", expected: { AppSettings() }, menubar: nil, detectCalls: 0),
     .init(name: "0.2.8 升级_保留单模型选择且 Claude 默认开启", v1: v1Fixture, detected: [.codex],
-          expected: { settingsWith { $0.enabledAgents = [.claude, .codex]; $0.menubarWindows = ["claude": "weekly_scoped"] } }, detectCalls: 1),
+          expected: { settingsWith { $0.enabledAgents = [.claude, .codex]; $0.menubarWindows = ["claude": "weekly_scoped"] } }, menubar: .claude, detectCalls: 1),
     .init(name: "旧版选全部且间隔 600", v1: #"{"refreshIntervalSeconds":600,"menubarMetric":"all"}"#,
-          expected: { settingsWith { $0.refreshIntervalSeconds = 600; $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "all"] } }, detectCalls: 1),
+          expected: { settingsWith { $0.refreshIntervalSeconds = 600; $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "all"] } }, menubar: .claude, detectCalls: 1),
     .init(name: "旧版选周", v1: #"{"menubarMetric":"weekAll"}"#,
-          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "weekly_all"] } }, detectCalls: 1),
+          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "weekly_all"] } }, menubar: .claude, detectCalls: 1),
     .init(name: "旧版选 5h", v1: #"{"menubarMetric":"session"}"#,
-          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "session"] } }, detectCalls: 1),
+          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "session"] } }, menubar: .claude, detectCalls: 1),
     .init(name: "旧版选项未知_回到 5h", v1: #"{"menubarMetric":"fiveHourPlus"}"#,
-          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "session"] } }, detectCalls: 1),
+          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "session"] } }, menubar: .claude, detectCalls: 1),
     .init(name: "旧版为空对象_回到 5h", v1: "{}",
-          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "session"] } }, detectCalls: 1),
+          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "session"] } }, menubar: .claude, detectCalls: 1),
     .init(name: "新版损坏而旧版可用_用旧版迁移", v2: "not json", v1: v1Fixture,
-          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "weekly_scoped"] } }, detectCalls: 1),
+          expected: { settingsWith { $0.enabledAgents = [.claude]; $0.menubarWindows = ["claude": "weekly_scoped"] } }, menubar: .claude, detectCalls: 1),
+    // 2026-12-16 改写：原断言 menubarAgent == .deepseek，改为断言默认顺序下菜单栏显示 DeepSeek
     .init(name: "旧版损坏_按首次启动", v1: "garbage", detected: [.deepseek, .antigravity],
-          expected: { settingsWith { $0.menubarAgent = .deepseek; $0.enabledAgents = [.deepseek, .antigravity] } }, detectCalls: 1),
-    .init(name: "全新安装且本机无登录", expected: { AppSettings() }, detectCalls: 1),
+          expected: { settingsWith { $0.enabledAgents = [.deepseek, .antigravity] } }, menubar: .deepseek, detectCalls: 1),
+    .init(name: "全新安装且本机无登录", expected: { AppSettings() }, menubar: nil, detectCalls: 1),
 ]
 
 @Test(arguments: loadCases) @MainActor
@@ -89,10 +97,16 @@ func 设置加载_新版旧版与首次启动的优先顺序与回写(_ c: LoadC
     let store = SettingsStore(defaults: suite.defaults, detectLoggedIn: { calls += 1; return detected })
     let expected = c.expected()
     #expect(store.settings == expected)
+    #expect(store.settings.agentOrder == expected.agentOrder)
+    #expect(Menubar.effectiveAgent(settings: store.settings) == c.menubar)
     #expect(calls == c.detectCalls)
     let written = try #require(suite.defaults.data(forKey: SettingsStore.key))
     let decoded = try JSONDecoder().decode(AppSettings.self, from: written)
     #expect(decoded == expected)
+    // 2026-12-16：写回的数据已含顺序，menubarAgent 键为菜单栏那家（都未开启时为顺序第一家）
+    let writtenObject = try #require(try JSONSerialization.jsonObject(with: written) as? [String: Any])
+    #expect(writtenObject["agentOrder"] as? [String] == expected.agentOrder.map(\.rawValue))
+    #expect(writtenObject["menubarAgent"] as? String == (c.menubar ?? expected.agentOrder[0]).rawValue)
     if let v1 = c.v1 { #expect(suite.defaults.data(forKey: SettingsStore.legacyKey) == json(v1), "旧版数据必须保持不动") }
 }
 
@@ -102,12 +116,15 @@ func 设置修改_立即写入重开后保持且刷新间隔不低于180() {
     let store = SettingsStore(defaults: suite.defaults, detectLoggedIn: { [.claude] })
     store.settings.refreshIntervalSeconds = 60
     #expect(store.settings.refreshIntervalSeconds == 180)
-    store.settings.menubarAgent = .codex
+    // 2026-12-16 改写：原为 menubarAgent = .codex；菜单栏那家改由顺序决定，顺序首位放一家关闭的 DeepSeek，一并验证关闭的家的位置也保存
+    store.settings.agentOrder = [.deepseek, .codex, .claude, .antigravity]
     store.settings.enabledAgents = [.claude, .codex]
     store.settings.menubarWindows["codex"] = "rate_limit.604800"
     let reopened = SettingsStore(defaults: suite.defaults, detectLoggedIn: { Issue.record("重开时不应再检测登录"); return [] })
-    let expected = settingsWith { $0.menubarAgent = .codex; $0.enabledAgents = [.claude, .codex]; $0.menubarWindows = ["codex": "rate_limit.604800"] }
+    let expected = settingsWith { $0.agentOrder = [.deepseek, .codex, .claude, .antigravity]; $0.enabledAgents = [.claude, .codex]; $0.menubarWindows = ["codex": "rate_limit.604800"] }
     #expect(reopened.settings == expected)
+    #expect(reopened.settings.agentOrder == [.deepseek, .codex, .claude, .antigravity])
+    #expect(Menubar.effectiveAgent(settings: reopened.settings) == .codex)
     #expect(reopened.settings.menubarWindow(for: .codex) == "rate_limit.604800")
     #expect(reopened.settings.menubarWindow(for: .claude) == "session")
     #expect(reopened.settings.menubarWindow(for: .deepseek) == "balance")
@@ -165,11 +182,16 @@ let decodeCases: [DecodeCase] = [
             #"{"enabledAgents":["codex","cursor"],"menubarAgent":"kimi","refreshIntervalSeconds":"fast","extra":1}"#))
         #expect(s == settingsWith { $0.enabledAgents = [.codex] })
     },
-    .init(name: "AppSettings 编码_启用列表为字符串数组且只含声明键") {
+    // 2026-12-16 改写：原为"键集合是 4 个声明键的子集"，改为恰好 5 个键并逐键核对类型与取值
+    .init(name: "AppSettings 编码_恰好五个键且启用列表与顺序为字符串数组") {
         let data = try JSONEncoder().encode(settingsWith { $0.enabledAgents = [.codex] })
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(object["enabledAgents"] as? [String] == ["codex"])
-        #expect(jsonKeys(data).isSubset(of: ["refreshIntervalSeconds", "menubarAgent", "enabledAgents", "menubarWindows"]))
+        #expect(jsonKeys(data) == ["refreshIntervalSeconds", "menubarAgent", "enabledAgents", "menubarWindows", "agentOrder"])
+        #expect(object["refreshIntervalSeconds"] as? Int == 180)
+        #expect(object["menubarAgent"] as? String == "codex")
+        #expect(object["menubarWindows"] as? [String: String] == [:])
+        #expect(object["agentOrder"] as? [String] == ["claude", "codex", "deepseek", "antigravity"])
     },
     .init(name: "AgentState 编码_键名只含声明属性") {
         var s = AgentState()

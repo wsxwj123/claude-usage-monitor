@@ -56,7 +56,7 @@ private func decodeSettings(_ json: String) throws -> AppSettings { try JSONDeco
 @Test func appSettingsRoundTripsAndResolvesMenubarWindow() throws {
     var settings = AppSettings()
     settings.refreshIntervalSeconds = 600
-    settings.menubarAgent = .antigravity
+    settings.agentOrder = [.antigravity, .deepseek]
     settings.enabledAgents = Set(AgentID.allCases)
     settings.menubarWindows = ["claude": "all", "kimi": "x"]
     let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
@@ -86,13 +86,13 @@ private func decodeSettings(_ json: String) throws -> AppSettings { try JSONDeco
     let migrated = SettingsMigration.fromV1(data(#"{"menubarMetric":7,"menubarShowPercent":false,"showScopedWeek":false}"#), detected: [.antigravity])
     #expect(migrated?.menubarWindows == ["claude": "session"])
     #expect(migrated?.enabledAgents == [.claude, .antigravity])
-    #expect(migrated?.menubarAgent == .claude)
+    #expect(migrated?.agentOrder == AgentID.allCases)
 }
 
 @Test func firstLaunchPicksFirstDetectedAgentInDisplayOrder() {
     #expect(SettingsMigration.firstLaunch(detected: []) == AppSettings())
-    #expect(SettingsMigration.firstLaunch(detected: [.antigravity, .codex]).menubarAgent == .codex)
-    #expect(SettingsMigration.firstLaunch(detected: Set(AgentID.allCases)).menubarAgent == .claude)
+    #expect(Menubar.effectiveAgent(settings: SettingsMigration.firstLaunch(detected: [.antigravity, .codex])) == .codex)
+    #expect(Menubar.effectiveAgent(settings: SettingsMigration.firstLaunch(detected: Set(AgentID.allCases))) == .claude)
     let onlyDeepSeek = SettingsMigration.firstLaunch(detected: [.deepseek])
     #expect(onlyDeepSeek.enabledAgents == [.deepseek])
     #expect(onlyDeepSeek.menubarWindows.isEmpty)

@@ -3,7 +3,7 @@
 import Foundation
 
 public enum AgentID: String, Codable, CaseIterable, Sendable {
-    case claude, codex, deepseek, antigravity      // allCases 顺序即面板与设置页的显示顺序
+    case claude, codex, deepseek, antigravity      // allCases 顺序即默认顺序；面板与设置页按 AppSettings.agentOrder 排列（3.10、3.17）
 
     public var info: AgentInfo {
         switch self {

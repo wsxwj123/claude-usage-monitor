@@ -6,6 +6,8 @@ struct PopoverView: View {
     @ObservedObject var settingsStore: SettingsStore
     @State private var showSettings = false
     @State private var contentHeight: CGFloat = 0
+    /// 鼠标所在标题行的那一家；排序按钮只在这一行上显示。
+    @State private var hoveredAgent: AgentID?
 
     /// 顶栏、分隔线与上下留白占用的高度（估算值），从面板总高上限中扣除后才是内容区的上限。
     private static let chromeHeight: CGFloat = 76
@@ -28,6 +30,12 @@ struct PopoverView: View {
         .frame(width: 440)   // 一行放名称、进度条、百分比与"重置 X月X日 HH:MM"，再窄进度条就没有长度了
         .sheet(isPresented: $showSettings) {
             SettingsView(settingsStore: settingsStore, usageStore: usageStore)
+        }
+        // 弹窗关闭后视图与状态原样保留，onDisappear 不触发，鼠标离开事件也可能不来：
+        // 不清空的话，再次打开时上次悬停那一行的排序按钮仍然显示。
+        // 本 app 只有这一个 NSPopover，所以不按通知的 object 过滤
+        .onReceive(NotificationCenter.default.publisher(for: NSPopover.didCloseNotification)) { _ in
+            hoveredAgent = nil
         }
     }
 
@@ -75,8 +83,8 @@ struct PopoverView: View {
     }
 
     private var sections: some View {
-        // 启用集合以设置为准；AgentID.allCases 的顺序即显示顺序
-        let agents = AgentID.allCases.filter(settingsStore.settings.enabledAgents.contains)
+        // 只显示设置中开启的家，先后取自设置中保存的顺序
+        let agents = settingsStore.settings.visibleAgents
         let now = Date()
         return VStack(alignment: .leading, spacing: 12) {
             if agents.isEmpty {
@@ -95,8 +103,7 @@ struct PopoverView: View {
     private func agentSection(_ agent: AgentID, now: Date) -> some View {
         let state = usageStore.states[agent] ?? AgentState()
         return VStack(alignment: .leading, spacing: 6) {
-            Text(agent.info.displayName)
-                .font(.subheadline.weight(.semibold))
+            titleRow(agent)
             if agent == .deepseek {
                 balanceRows(state.reading, now: now)
             } else if let windows = state.reading?.windows, !windows.isEmpty {
@@ -115,6 +122,64 @@ struct PopoverView: View {
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
+        }
+    }
+
+    /// 标题行：名称在左，行尾三个固定槽位依次为置顶、上移、下移。
+    /// 按钮始终参与布局、只切换可见性：悬停时行高不变，同一屏幕位置恒为同一功能。
+    private func titleRow(_ agent: AgentID) -> some View {
+        let applicable = settingsStore.settings.orderActions(for: agent)
+        let isHovered = hoveredAgent == agent
+        return HStack(spacing: 10) {
+            Text(agent.info.displayName)
+                .font(.subheadline.weight(.semibold))
+                // 按钮只在鼠标悬停时显示，旁白与全键盘控制够不到：把该家当前适用的排序操作
+                // 挂在标题上（旁白的"操作"菜单），执行路径与点击按钮相同
+                .accessibilityActions {
+                    ForEach(applicable, id: \.self) { action in
+                        Button(action.title) { applyOrder(action, to: agent) }
+                    }
+                }
+            Spacer()
+            ForEach(OrderAction.allCases, id: \.self) { action in
+                let isShown = isHovered && applicable.contains(action)
+                Button(action: { applyOrder(action, to: agent) }) {
+                    Image(systemName: Self.orderIcon(action))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.borderless)
+                .help(isShown ? action.title : "")
+                .accessibilityLabel(action.title)
+                // 透明度为 0 的按钮仍可点击，须同时关掉点击并对辅助功能隐藏（标题上已有同样的操作，不重复暴露）
+                .opacity(isShown ? 1 : 0)
+                .allowsHitTesting(isShown)
+                .accessibilityHidden(!isShown)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { isInside in
+            if isInside {
+                hoveredAgent = agent
+            } else if hoveredAgent == agent {
+                // 重排后进出事件的先后可能颠倒：只有仍指向本行时才清空，避免清掉另一行刚设的值
+                hoveredAgent = nil
+            }
+        }
+    }
+
+    private static func orderIcon(_ action: OrderAction) -> String {
+        switch action {
+        case .pin: return "pin"
+        case .moveUp: return "chevron.up"
+        case .moveDown: return "chevron.down"
+        }
+    }
+
+    /// 每次点击各执行一次；顺序有变才把副本一次赋回，写入设置与重画菜单栏各发生一次。
+    private func applyOrder(_ action: OrderAction, to agent: AgentID) {
+        var updated = settingsStore.settings
+        if updated.applyOrderAction(action, to: agent) {
+            settingsStore.settings = updated
         }
     }
 

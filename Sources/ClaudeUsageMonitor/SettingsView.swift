@@ -9,27 +9,13 @@ struct SettingsView: View {
 
     var body: some View {
         let settings = settingsStore.settings
-        let enabledAgents = AgentID.allCases.filter(settings.enabledAgents.contains)
         return VStack(alignment: .leading, spacing: 14) {
             Text("设置").font(.headline)
 
-            if enabledAgents.isEmpty {
-                HStack {
-                    Text("菜单栏显示")
-                    Spacer()
-                    Text("未启用任何 agent").foregroundColor(.secondary)
-                }
-            } else {
-                Picker("菜单栏显示", selection: menubarAgentBinding) {
-                    ForEach(enabledAgents, id: \.self) { agent in
-                        Text(agent.info.displayName).tag(agent)
-                    }
-                }
-            }
-
             Divider()
 
-            ForEach(AgentID.allCases, id: \.self) { agent in
+            // 各家设置块按保存的顺序排列，含关闭的家
+            ForEach(settings.agentOrder, id: \.self) { agent in
                 agentBlock(agent, settings: settings)
             }
 
@@ -91,20 +77,13 @@ struct SettingsView: View {
         }
     }
 
-    /// 所选的家被关闭后菜单栏退到第一个已启用的家：选择器显示实际生效的那一家，
-    /// 已保存的选择不改写，重新开启后恢复。
-    private var menubarAgentBinding: Binding<AgentID> {
-        Binding(get: { Menubar.effectiveAgent(settings: settingsStore.settings) ?? settingsStore.settings.menubarAgent },
-                set: { settingsStore.settings.menubarAgent = $0 })
-    }
-
     private func enabledBinding(_ agent: AgentID) -> Binding<Bool> {
         Binding(get: { settingsStore.settings.enabledAgents.contains(agent) },
                 set: { isOn in
-                    if isOn {
-                        settingsStore.settings.enabledAgents.insert(agent)
-                    } else {
-                        settingsStore.settings.enabledAgents.remove(agent)
+                    // 开启时可能要把菜单栏那家移到顺序最前：顺序与启用集合在副本上改好后一次赋回，没有中间状态
+                    var updated = settingsStore.settings
+                    if updated.setEnabled(isOn, for: agent) {
+                        settingsStore.settings = updated
                     }
                 })
     }

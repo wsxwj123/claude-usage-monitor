@@ -6,7 +6,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public static let minimumRefreshInterval = 180
     public static let refreshIntervalOptions = [180, 300, 600]
     public var refreshIntervalSeconds: Int = 180
-    public var menubarAgent: AgentID = .claude
+    /// 四家的完整先后（含关闭的家）；赋值时归一，读出恒为四家各出现一次。
+    public var agentOrder: [AgentID] {
+        get { storedAgentOrder }
+        set { storedAgentOrder = Self.normalizedOrder(newValue) }
+    }
+    // 只经 agentOrder 的 setter 写入，任何来源（解码、界面、测试）都得不到非四家排列的顺序
+    private var storedAgentOrder: [AgentID] = AgentID.allCases
     public var enabledAgents: Set<AgentID> = []
     public var menubarWindows: [String: String] = [:]   // 键 AgentID.rawValue，值为 "all" 或窗口 id
 
@@ -26,17 +32,39 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 }
 extension AppSettings {
+    // menubarAgent 没有对应的存储属性：编码时由顺序算出，只供退回 0.3.0 时读取
+    private enum CodingKeys: String, CodingKey {
+        case refreshIntervalSeconds, menubarAgent, enabledAgents, menubarWindows, agentOrder
+    }
+
     // 每个字段各自容错：以后的版本增减字段或 agent 时，旧数据不会整体失效
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init()
         refreshIntervalSeconds = container.lenient(Int.self, .refreshIntervalSeconds) ?? refreshIntervalSeconds
-        // 未知的 agent 名（新版本写入、旧版本读取）解码失败，回到默认
-        menubarAgent = container.lenient(AgentID.self, .menubarAgent) ?? menubarAgent
         // 逐项解码：未知 agent 名或非字符串项只丢弃该项
         let enabledNames = container.lenient([LossyElement<String>].self, .enabledAgents) ?? []
         enabledAgents = Set(enabledNames.compactMap { $0.value.flatMap(AgentID.init(rawValue:)) })
         menubarWindows = (container.lenient([String: LossyElement<String>].self, .menubarWindows) ?? [:]).compactMapValues(\.value)
+        // 顺序同样逐项解码；有可用项时不看 menubarAgent 键
+        let orderNames = container.lenient([LossyElement<String>].self, .agentOrder) ?? []
+        let decodedOrder = orderNames.compactMap { $0.value.flatMap(AgentID.init(rawValue:)) }
+        if !decodedOrder.isEmpty {
+            agentOrder = decodedOrder
+        } else if let legacyMenubarAgent = container.lenient(AgentID.self, .menubarAgent) {
+            // 0.3.0 的数据没有顺序：原"菜单栏显示"所选的家排第一，其余由归一按默认先后补齐
+            agentOrder = [legacyMenubarAgent]
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(refreshIntervalSeconds, forKey: .refreshIntervalSeconds)
+        // 0.3.0 按这个键决定菜单栏显示哪家：写入实际显示的家，退回旧版后菜单栏不变
+        try container.encode((visibleAgents.first ?? agentOrder[0]).rawValue, forKey: .menubarAgent)
+        try container.encode(enabledAgents, forKey: .enabledAgents)
+        try container.encode(menubarWindows, forKey: .menubarWindows)
+        try container.encode(agentOrder, forKey: .agentOrder)
     }
 }
 
@@ -103,7 +131,6 @@ public enum SettingsMigration {
     public static func firstLaunch(detected: Set<AgentID>) -> AppSettings {
         var settings = AppSettings()
         settings.enabledAgents = detected
-        settings.menubarAgent = AgentID.allCases.first(where: detected.contains) ?? .claude
         return settings
     }
 }
