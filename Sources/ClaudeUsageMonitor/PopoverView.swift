@@ -133,6 +133,13 @@ struct PopoverView: View {
         return HStack(spacing: 10) {
             Text(agent.info.displayName)
                 .font(.subheadline.weight(.semibold))
+                // 按钮只在鼠标悬停时显示，旁白与全键盘控制够不到：把该家当前适用的排序操作
+                // 挂在标题上（旁白的"操作"菜单），执行路径与点击按钮相同
+                .accessibilityActions {
+                    ForEach(applicable, id: \.self) { action in
+                        Button(action.title) { applyOrder(action, to: agent) }
+                    }
+                }
             Spacer()
             ForEach(OrderAction.allCases, id: \.self) { action in
                 let isShown = isHovered && applicable.contains(action)
@@ -143,7 +150,7 @@ struct PopoverView: View {
                 .buttonStyle(.borderless)
                 .help(isShown ? action.title : "")
                 .accessibilityLabel(action.title)
-                // 透明度为 0 的按钮仍可点击，须同时关掉点击并对辅助功能隐藏
+                // 透明度为 0 的按钮仍可点击，须同时关掉点击并对辅助功能隐藏（标题上已有同样的操作，不重复暴露）
                 .opacity(isShown ? 1 : 0)
                 .allowsHitTesting(isShown)
                 .accessibilityHidden(!isShown)
