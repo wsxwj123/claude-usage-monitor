@@ -104,6 +104,32 @@ func 源码静态约束_不落盘不外发不写钥匙串不打日志(_ rule: So
     #expect(rule.violations(files) == [])
 }
 
+// 2026-12-16 pin-order：3.14 第 8、9 条，范围限于界面目标 Sources/ClaudeUsageMonitor/（P3、P5、P6、P9）。
+let uiTarget = "Sources/ClaudeUsageMonitor/"
+let uiSourceRules: [SourceRule] = [
+    .init(name: "界面目标不出现 menubarAgent、AgentID.allCases 与\"菜单栏显示\"字面量") { files in
+        forbid(["menubarAgent", "AgentID.allCases", "\"菜单栏显示\""], in: files.filter { $0.path.hasPrefix(uiTarget) })
+    },
+    .init(name: "面板分节取 visibleAgents、设置页取 agentOrder") { files in
+        [("Sources/ClaudeUsageMonitor/PopoverView.swift", "visibleAgents"), ("Sources/ClaudeUsageMonitor/SettingsView.swift", "agentOrder")]
+            .compactMap { path, token in files.first { $0.path == path }?.text.contains(token) == true ? nil : "\(path): 缺少 \(token)" }
+    },
+    .init(name: "界面目标不直接修改 enabledAgents") { files in
+        files.filter { $0.path.hasPrefix(uiTarget) }.flatMap { f in
+            (matches(#"\.enabledAgents\s*=[^=]"#, in: f.text)
+             + matches(#"\.enabledAgents\.(?:insert|remove|removeAll|update|formUnion|formIntersection|formSymmetricDifference|subtract)\("#, in: f.text))
+                .map { "\(f.path): \($0)" }
+        }
+    },
+]
+
+@Test(arguments: uiSourceRules)
+func 源码静态约束_界面只经顺序接口取家且只经开关入口改启用集合(_ rule: SourceRule) {
+    let files = sourceFiles()
+    #expect(files.contains { $0.path.hasPrefix(uiTarget) }, "应能读到 ClaudeUsageMonitor 源码")
+    #expect(rule.violations(files) == [])
+}
+
 @Test
 func 旧网络缓存清理_只删白名单且只执行一次且无bundleID时不执行() throws {
     let suite = Suite(); defer { suite.remove() }
