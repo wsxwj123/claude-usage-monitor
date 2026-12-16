@@ -14,7 +14,8 @@ struct SettingsView: View {
 
             Divider()
 
-            ForEach(AgentID.allCases, id: \.self) { agent in
+            // 各家设置块按保存的顺序排列，含关闭的家
+            ForEach(settings.agentOrder, id: \.self) { agent in
                 agentBlock(agent, settings: settings)
             }
 
@@ -79,10 +80,10 @@ struct SettingsView: View {
     private func enabledBinding(_ agent: AgentID) -> Binding<Bool> {
         Binding(get: { settingsStore.settings.enabledAgents.contains(agent) },
                 set: { isOn in
-                    if isOn {
-                        settingsStore.settings.enabledAgents.insert(agent)
-                    } else {
-                        settingsStore.settings.enabledAgents.remove(agent)
+                    // 开启时可能要把菜单栏那家移到顺序最前：顺序与启用集合在副本上改好后一次赋回，没有中间状态
+                    var updated = settingsStore.settings
+                    if updated.setEnabled(isOn, for: agent) {
+                        settingsStore.settings = updated
                     }
                 })
     }
