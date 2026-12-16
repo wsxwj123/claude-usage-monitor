@@ -31,6 +31,19 @@ private func cells(_ model: MenubarModel) -> [String] {
     #expect(Menubar.effectiveAgent(settings: settings(agent: .codex, enabled: [])) == nil)
 }
 
+@Test func effectiveAgentFollowsCustomOrderNotDeclarationOrder() {
+    // 顺序中靠前的两家关闭：取顺序中第一个开启的 codex；按 allCases 的先后会得到 claude
+    var custom = AppSettings()
+    custom.agentOrder = [.antigravity, .deepseek, .codex, .claude]
+    custom.enabledAgents = [.claude, .codex]
+    custom.menubarWindows = ["codex": "all"]
+    #expect(Menubar.effectiveAgent(settings: custom) == .codex)
+    // 格子取自同一家，窗口选择也按这一家
+    let model = Menubar.model(settings: custom, states: [.codex: state(windows: [window("a", "5h", 37), window("b", "周", 12)]),
+                                                         .claude: state(windows: [window("session", "5h", 20)], source: .claudeOAuth)])
+    #expect(cells(model) == ["CX 5h|37%|37|false", "周|12%|12|false"])
+}
+
 @Test func prefixIsAddedToFirstCellOnly() {
     let antigravity = state(windows: [window("a", "G5h", 6), window("b", "G周", 98), window("c", "C5h", 0)], source: .antigravityLocal)
     let all = Menubar.model(settings: settings(agent: .antigravity, enabled: [.antigravity], windows: ["antigravity": "all"]), states: [.antigravity: antigravity])

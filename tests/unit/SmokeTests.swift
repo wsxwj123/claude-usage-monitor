@@ -14,7 +14,7 @@ func unitFixtureURL(_ rel: String) -> URL {
 }
 
 @Test func smokeUsageCoreIsReachable() {
-    // allCases 顺序即面板与设置页的显示顺序
+    // allCases 顺序即默认顺序
     #expect(AgentID.allCases == [.claude, .codex, .deepseek, .antigravity])
     #expect(FileManager.default.fileExists(atPath: unitFixtureURL("claude/oauth_usage_ok.json").path))
 }
